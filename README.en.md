@@ -1,36 +1,42 @@
-# 局域网聊天
 
-#### Description
-{**When you're done, you can delete the content in this README and update the file with details for others getting started with your repository**}
+---
 
-#### Software Architecture
-Software architecture description
+### 📄 2. 英文版 (`README.en.md`)
 
-#### Installation
+```markdown
+# LAN Chat System v8.8.1
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+A high-performance, lightweight LAN chat software developed with C++ and Win32 API. It supports text/file transfers, AI assistant dialogues, Gitee auto-updates, and rich administrative features.
 
-#### Instructions
+## ✨ Core Features
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+### 💬 Chat & Communication
+- **LAN Instant Messaging**: Built on a custom TCP protocol, supporting multi-room switching.
+- **Rich Text & Custom UI**: Supports Dark/Light/Warm themes, auto-adapting to system settings. Features chat bubbles and code highlighting.
+- **File Transfer**: Supports drag-and-drop, clipboard image sync, and **resumable transfer** (chunked) for large files.
+- **Message Recall**: Allows recalling sent messages within 2 minutes.
 
-#### Contribution
+### 🤖 AI Assistant (Powered by DeepSeek)
+- **Multi-turn Conversation**: Maintains context memory with a streaming typewriter output effect.
+- **Function Calling**: Supports web search (Bocha), weather checking, math calculation, online user queries, setting reminders, etc.
+- **Encoding Protection**: Precise UTF-8/GBK conversion handling to ensure perfect Chinese output.
 
-1.  Fork the repository
-2.  Create Feat_xxx branch
-3.  Commit your code
-4.  Create Pull Request
+### 🛡️ Admin & Security (Server-side)
+- **Room Management**: Create private rooms (password required), room announcements.
+- **User Management**: Kick, mute/unmute, view user IP.
+- **IP Banning**: One-click blacklist for troublemakers.
+- **Sensitive Word Filter**: Built-in dictionary to automatically block inappropriate content.
 
+### 🔄 Other Features
+- **Auto Update**: Based on Gitee Releases API, detects new versions on startup, and precisely matches client/server download URLs.
+- **System Tray**: Supports minimizing to tray and balloon notifications for new messages.
 
-#### Gitee Feature
+## 🚀 Build Guide
 
-1.  You can use Readme\_XXX.md to support different languages, such as Readme\_en.md, Readme\_zh.md
-2.  Gitee blog [blog.gitee.com](https://blog.gitee.com)
-3.  Explore open source project [https://gitee.com/explore](https://gitee.com/explore)
-4.  The most valuable open source project [GVP](https://gitee.com/gvp)
-5.  The manual of Gitee [https://gitee.com/help](https://gitee.com/help)
-6.  The most popular members  [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+This project is developed with **Dev-C++ (MinGW64)**. No extra environment setup is required.
+
+### Server Compilation
+1. Open `服务器.cpp`.
+2. Go to **Project Properties -> Parameters -> Linker** and add:
+   ```text
+   -lws2_32 -lcomctl32 -lgdi32 -lcomdlg32 -lshell32
