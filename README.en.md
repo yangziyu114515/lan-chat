@@ -1,9 +1,3 @@
-
----
-
-### 📄 2. 英文版 (`README.en.md`)
-
-```markdown
 # LAN Chat System v8.8.1
 
 A high-performance, lightweight LAN chat software developed with C++ and Win32 API. It supports text/file transfers, AI assistant dialogues, Gitee auto-updates, and rich administrative features.
