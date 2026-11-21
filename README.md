@@ -1,6 +1,8 @@
-# 局域网聊天系统 (LAN Chat) v8.8.3
+# 局域网聊天系统 (LAN Chat) v8.8.4
 
 一个基于 C++ 与 Win32 API 开发的高性能、轻量级局域网聊天软件。单文件编译、无需第三方库，支持多房间文字/文件传输、AI 助手对话、Gitee 自动更新与完整的服务端管理功能。
+
+> v8.8.4：服务端接入 Supabase（账号登录 / 注册 / 历史留档 / 离线队列补发），客户端登录界面在下一版。配置见 server_config.ini。
 
 ---
 
@@ -42,12 +44,12 @@
 
 ### 服务端
 ```bash
-g++ 服务器_v8.8.3.cpp -o 服务器_v8.8.3.exe -lws2_32 -lshell32 -lcomctl32 -lgdi32 -lcomdlg32 -std=c++11 -O2 -mwindows -static
+g++ 服务器_v8.8.4.cpp -o 服务器_v8.8.4.exe -lws2_32 -lshell32 -lcomctl32 -lgdi32 -lcomdlg32 -std=c++11 -O2 -mwindows -static
 ```
 
 ### 客户端
 ```bash
-g++ client_v8.8.3.cpp -o client_v8.8.3.exe -lws2_32 -lshell32 -lcomctl32 -lgdi32 -lcomdlg32 -ldwmapi -std=c++11 -O2 -mwindows -static
+g++ client_v8.8.4.cpp -o client_v8.8.4.exe -lws2_32 -lshell32 -lcomctl32 -lgdi32 -lcomdlg32 -ldwmapi -std=c++11 -O2 -mwindows -static
 ```
 
 > Dev-C++ 用户也可在「项目属性 → 参数 → 链接器」中填入对应 `-l` 参数。
@@ -56,8 +58,8 @@ g++ client_v8.8.3.cpp -o client_v8.8.3.exe -lws2_32 -lshell32 -lcomctl32 -lgdi32
 
 ## 🧭 使用说明
 
-1. 先启动 `服务器_v8.8.3.exe`（默认端口 8888，界面会显示本机 IP）。
-2. 启动 `client_v8.8.3.exe`，填昵称 → 点「扫描」自动找服务器，或手动填 IP → 连接。
+1. 先启动 `服务器_v8.8.4.exe`（默认端口 8888，界面会显示本机 IP）。
+2. 启动 `client_v8.8.4.exe`，填昵称 → 点「扫描」自动找服务器，或手动填 IP → 连接。
 3. 聊天框回车发送，Shift+回车换行，上下箭头翻历史输入。
 4. 想用私聊：`/w 对方昵称 内容`。
 5. 想用 AI：点「AI 助手」按钮，直接提问即可（新闻、天气类问题会自动联网检索）。
@@ -75,7 +77,7 @@ g++ client_v8.8.3.cpp -o client_v8.8.3.exe -lws2_32 -lshell32 -lcomctl32 -lgdi32
 
 ## 📄 更新记录
 
-### v8.8.3（本次）
+### v8.8.4（本次）
 - 修复 `http_post` / `http_post_stream` 完全忽略 `Authorization` 头的问题——此前 AI 请求一律返回 401，AI 功能实际不可用。
 - 联网搜索由"返回假数据"改为真实检索：博查 Web Search 为主、必应 RSS 兜底，DeepSeek 负责归纳，并透传来源。
 - 恢复断点续传：服务端 `UPLOAD_QUERY` / `UPLOAD_NACK`，客户端按"昵称+文件名+大小"生成稳定 ID，重传自动续传。
