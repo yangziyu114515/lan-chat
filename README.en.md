@@ -1,4 +1,4 @@
-# LAN Chat System v8.8.1
+# LAN Chat System v8.8.5
 
 A high-performance, lightweight LAN chat software developed with C++ and Win32 API. It supports text/file transfers, AI assistant dialogues, Gitee auto-updates, and rich administrative features.
 
@@ -22,6 +22,7 @@ A high-performance, lightweight LAN chat software developed with C++ and Win32 A
 - **Sensitive Word Filter**: Built-in dictionary to automatically block inappropriate content.
 
 ### 🔄 Other Features
+- **v8.8.5**: auto-reconnect after connection loss, cloud history paging, cloud account sign-out, AI panel fixes.
 - **Auto Update**: Based on Gitee Releases API, detects new versions on startup, and precisely matches client/server download URLs.
 - **System Tray**: Supports minimizing to tray and balloon notifications for new messages.
 
