@@ -205,13 +205,13 @@ HWND g_send_notice_btn, g_log_title, g_users_title, g_rooms_title, g_notice_labe
 HWND g_font_up_btn, g_font_down_btn, g_line1, g_line2, g_ban_ip_edit, g_ban_ip_btn, g_unban_ip_btn, g_banlist_btn;
 HFONT g_font, g_title_font, g_small_font, g_section_font;
 HBRUSH g_bg, g_panel_bg, g_edit_bg, g_status_bg;
-int current_font_size = 20, win_w = 1210, win_h = 840;
+int current_font_size = 15, win_w = 1210, win_h = 840;
 NOTIFYICONDATAA g_nid;
 bool g_tray_added = false;
 
-COLORREF g_c_bg = RGB(240, 242, 246), g_c_panel = RGB(255, 255, 255), g_c_section = RGB(45, 80, 140);
+COLORREF g_c_bg = RGB(243, 245, 249), g_c_panel = RGB(255, 255, 255), g_c_section = RGB(28, 39, 56);
 COLORREF g_c_edit = RGB(252, 252, 254), g_c_status_bg = RGB(225, 228, 235), g_c_status_fg = RGB(70, 80, 95);
-COLORREF g_c_text = RGB(60, 70, 85);
+COLORREF g_c_text = RGB(36, 46, 62);
 #define COLOR_BG           g_c_bg
 #define COLOR_PANEL_BG     g_c_panel
 #define COLOR_SECTION_FG   g_c_section
@@ -1821,20 +1821,20 @@ void update_lists() {
             user_cnt++;
             int m = (time(0) - it->second.join_time) / 60; string ts = m < 60 ? to_string(m) + "m" : to_string(m / 60) + "h";
             string marker = it->second.muted ? " [禁言]" : "";
-            string display = "* " + it->second.nickname + "  [" + it->second.room + "]  " + ts + marker + "  " + it->second.ip;
+            string display = it->second.nickname + "  [" + it->second.room + "]  " + ts + marker + "  " + it->second.ip;
             SendMessageA(g_users, LB_ADDSTRING, 0, (LPARAM)display.c_str());
         }
         for (auto& r : rooms_map) {
             int cnt = 0;
             for (SOCKET c : clients) { auto it = users.find(c); if (it != users.end() && it->second.room == r.first) cnt++; }
-            string display = "* " + r.first + "  (" + to_string(cnt) + ")";
+            string display = r.first + "  (" + to_string(cnt) + ")";
             if (r.second.is_private) display += " [私密]";
             SendMessageA(g_rooms, LB_ADDSTRING, 0, (LPARAM)display.c_str());
         }
     }
     if (room_sel >= 0) SendMessageA(g_rooms, LB_SETCURSEL, room_sel, 0);
     if (user_sel >= 0) SendMessageA(g_users, LB_SETCURSEL, user_sel, 0);
-    string status = "  * 运行中    在线: " + to_string(user_cnt) + "    房间: " + to_string(rooms_map.size()) + "    端口: " + to_string(g_port) + "    IP: " + server_ip;
+    string status = "运行中      在线: " + to_string(user_cnt) + "    房间: " + to_string(rooms_map.size()) + "    端口: " + to_string(g_port) + "    IP: " + server_ip;
     SetWindowTextA(g_status, status.c_str());
 }
 
@@ -1843,10 +1843,11 @@ void create_fonts() {
     if (g_title_font) DeleteObject(g_title_font);
     if (g_small_font) DeleteObject(g_small_font);
     if (g_section_font) DeleteObject(g_section_font);
-    g_font = CreateFontA(current_font_size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, GB2312_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
-    g_title_font = CreateFontA(current_font_size, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, GB2312_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
-    g_small_font = CreateFontA(current_font_size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, GB2312_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
-    g_section_font = CreateFontA(current_font_size, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, GB2312_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
+    int base = current_font_size;
+    g_font = CreateFontA(-base, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
+    g_title_font = CreateFontA(-(base + 2), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
+    g_small_font = CreateFontA(-(base - 2), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
+    g_section_font = CreateFontA(-(base + 1), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "微软雅黑");
 }
 
 BOOL CALLBACK SetFontCallback(HWND hChild, LPARAM lp) { SendMessageA(hChild, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }
@@ -1869,21 +1870,23 @@ static void draw_srv_round(HDC hdc, int x, int y, int w, int h, int r, COLORREF 
 
 void draw_srv_button(DRAWITEMSTRUCT* d) {
     int id = d->CtlID;
-    bool primary = (id == 1021 || id == 1006 || id == 1007);
+    bool primary = (id == 1021 || id == 1006 || id == 1007 || id == 1071);
     bool danger = (id == 1010);
     bool pressed = (d->itemState & ODS_SELECTED) != 0;
     bool disabled = (d->itemState & ODS_DISABLED) != 0;
-    COLORREF bg = primary ? COLOR_ACCENT : COLOR_PANEL_BG;
-    COLORREF bd = primary ? COLOR_ACCENT : COLOR_STATUS_BG;
-    COLORREF tx = primary ? RGB(255, 255, 255) : g_c_text;
-    if (pressed && !primary) bg = COLOR_STATUS_BG;
-    if (danger) { bg = RGB(253, 236, 236); bd = RGB(246, 209, 209); tx = RGB(187, 62, 62); }
-    if (disabled) { bg = COLOR_STATUS_BG; bd = COLOR_STATUS_BG; tx = COLOR_STATUS_FG; }
+    COLORREF bg = primary ? COLOR_ACCENT : RGB(255, 255, 255);
+    COLORREF bd = primary ? COLOR_ACCENT : RGB(220, 226, 237);
+    COLORREF tx = primary ? RGB(255, 255, 255) : RGB(52, 63, 82);
+    if (primary && pressed) bg = RGB(30, 82, 205);
+    if (!primary && pressed) { bg = RGB(242, 245, 250); bd = RGB(206, 214, 227); }
+    if (danger) { bg = RGB(255, 255, 255); bd = RGB(233, 199, 199); tx = RGB(190, 60, 60); }
+    if (disabled) { bg = RGB(246, 248, 251); bd = RGB(228, 232, 240); tx = RGB(160, 168, 180); }
     RECT r = d->rcItem; int bw = r.right - r.left, bh = r.bottom - r.top;
     if (bw <= 0 || bh <= 0) return;
-    draw_srv_round(d->hDC, r.left, r.top, bw, bh, 8, bg, bd);
+    HBRUSH bgb = CreateSolidBrush(COLOR_PANEL_BG); FillRect(d->hDC, &r, bgb); DeleteObject(bgb);
+    draw_srv_round(d->hDC, r.left, r.top, bw, bh, 6, bg, bd);
     char label[128] = {0}; GetWindowTextA(d->hwndItem, label, 128);
-    HFONT old = (HFONT)SelectObject(d->hDC, g_font);
+    HFONT old = (HFONT)SelectObject(d->hDC, primary ? g_section_font : g_font);
     SetTextColor(d->hDC, tx); SetBkMode(d->hDC, TRANSPARENT);
     RECT tr = r; if (pressed) tr.top += 1;
     DrawTextA(d->hDC, label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -1895,33 +1898,54 @@ struct SrvRects {
 };
 
 static void srv_rects(int w, int h, SrvRects& r) {
-    r.topBar = { 8, 8, w - 8, 60 };
-    int bottom_top = h - 40 - 8 - 200;
+    r.topBar = { 12, g_tb_h + 10, w - 12, g_tb_h + 64 };
+    int bottom_top = h - 34 - 10 - 204;
     if (bottom_top < 300) bottom_top = 300;
-    r.bottomCard = { 8, bottom_top, w - 8, bottom_top + 184 };
+    r.bottomCard = { 12, bottom_top, w - 12, bottom_top + 204 };
     int card_top = r.topBar.bottom + 8;
     int card_bottom = bottom_top - 12;
-    int left_w = (w - 24) * 58 / 100;
-    r.logCard = { 8, card_top, 8 + left_w, card_bottom };
-    r.rightCard = { 8 + left_w + 8, card_top, w - 8, card_bottom };
+    int left_w = (w - 36) * 56 / 100;
+    r.logCard = { 12, card_top, 12 + left_w, card_bottom };
+    r.rightCard = { 12 + left_w + 12, card_top, w - 12, card_bottom };
     r.logTitle = { r.logCard.left + 14, card_top + 10, r.logCard.right - 14, card_top + 36 };
     r.log = { r.logCard.left + 12, card_top + 40, r.logCard.right - 12, card_bottom - 12 };
     int rh = card_bottom - card_top;
     int uh = rh * 42 / 100; if (uh < 80) uh = 80;
     r.usersTitle = { r.rightCard.left + 14, card_top + 10, r.rightCard.right - 14, card_top + 36 };
     r.users = { r.rightCard.left + 12, card_top + 40, r.rightCard.right - 12, card_top + 40 + uh };
-    r.roomsTitle = { r.rightCard.left + 14, r.users.bottom + 10, r.rightCard.right - 108, r.users.bottom + 36 };
-    r.delRoom = { r.rightCard.right - 100, r.users.bottom + 12, r.rightCard.right - 12, r.users.bottom + 38 };
+    r.roomsTitle = { r.rightCard.left + 14, r.users.bottom + 12, r.rightCard.right - 128, r.users.bottom + 40 };
+    r.delRoom = { r.rightCard.right - 118, r.users.bottom + 12, r.rightCard.right - 26, r.users.bottom + 40 };
     r.rooms = { r.rightCard.left + 12, r.users.bottom + 42, r.rightCard.right - 12, card_bottom - 12 };
-    r.status = { 0, h - 34, w, h - 2 };
+    r.status = { 0, h - 32, w, h };
+}
+
+void draw_srv_input_frames(HDC hdc) {
+    if (!g_hwnd) return;
+    for (HWND ch = GetWindow(g_hwnd, GW_CHILD); ch; ch = GetWindow(ch, GW_HWNDNEXT)) {
+        if (GetDlgCtrlID(ch) == 1081 || GetDlgCtrlID(ch) == 1082 || GetDlgCtrlID(ch) == 1083) continue;
+        char cls[64] = ""; GetClassNameA(ch, cls, 64);
+        if (strcmp(cls, "Edit") != 0 && strcmp(cls, "ListBox") != 0) continue;
+        RECT rc; GetWindowRect(ch, &rc); MapWindowPoints(NULL, g_hwnd, (POINT*)&rc, 2);
+        int iw = rc.right - rc.left, ih = rc.bottom - rc.top;
+        if (iw <= 2 || ih <= 2) continue;
+        draw_srv_round(hdc, rc.left - 1, rc.top - 1, iw + 2, ih + 2, 6, RGB(255, 255, 255), RGB(216, 223, 235));
+    }
 }
 
 void draw_server_cards(HDC hdc, int w, int h) {
     SrvRects r; srv_rects(w, h, r);
-    draw_srv_round(hdc, r.topBar.left, r.topBar.top, r.topBar.right - r.topBar.left, r.topBar.bottom - r.topBar.top, 10, COLOR_PANEL_BG, COLOR_STATUS_BG);
-    draw_srv_round(hdc, r.logCard.left, r.logCard.top, r.logCard.right - r.logCard.left, r.logCard.bottom - r.logCard.top, 10, COLOR_PANEL_BG, COLOR_STATUS_BG);
-    draw_srv_round(hdc, r.rightCard.left, r.rightCard.top, r.rightCard.right - r.rightCard.left, r.rightCard.bottom - r.rightCard.top, 10, COLOR_PANEL_BG, COLOR_STATUS_BG);
-    draw_srv_round(hdc, r.bottomCard.left, r.bottomCard.top, r.bottomCard.right - r.bottomCard.left, r.bottomCard.bottom - r.bottomCard.top, 10, COLOR_PANEL_BG, COLOR_STATUS_BG);
+    COLORREF border = RGB(228, 232, 241);
+    draw_srv_round(hdc, r.topBar.left, r.topBar.top, r.topBar.right - r.topBar.left, r.topBar.bottom - r.topBar.top, 10, COLOR_PANEL_BG, border);
+    draw_srv_round(hdc, r.logCard.left, r.logCard.top, r.logCard.right - r.logCard.left, r.logCard.bottom - r.logCard.top, 10, COLOR_PANEL_BG, border);
+    draw_srv_round(hdc, r.rightCard.left, r.rightCard.top, r.rightCard.right - r.rightCard.left, r.rightCard.bottom - r.rightCard.top, 10, COLOR_PANEL_BG, border);
+    draw_srv_round(hdc, r.bottomCard.left, r.bottomCard.top, r.bottomCard.right - r.bottomCard.left, r.bottomCard.bottom - r.bottomCard.top, 10, COLOR_PANEL_BG, border);
+    HBRUSH ab = CreateSolidBrush(COLOR_ACCENT);
+    RECT bars[3] = { { r.logTitle.left - 9, r.logTitle.top + 1, r.logTitle.left - 6, r.logTitle.top + 15 },
+                     { r.usersTitle.left - 9, r.usersTitle.top + 1, r.usersTitle.left - 6, r.usersTitle.top + 15 },
+                     { r.roomsTitle.left - 9, r.roomsTitle.top + 1, r.roomsTitle.left - 6, r.roomsTitle.top + 15 } };
+    for (int i = 0; i < 3; i++) FillRect(hdc, &bars[i], ab);
+    DeleteObject(ab);
+    draw_srv_input_frames(hdc);
 }
 
 void apply_server_theme(bool dark) {
@@ -1931,9 +1955,9 @@ void apply_server_theme(bool dark) {
         g_c_edit = RGB(30, 34, 42); g_c_status_bg = RGB(30, 34, 42); g_c_status_fg = RGB(178, 186, 198);
         g_c_text = RGB(214, 219, 227);
     } else {
-        g_c_bg = RGB(240, 242, 246); g_c_panel = RGB(255, 255, 255); g_c_section = RGB(45, 80, 140);
-        g_c_edit = RGB(252, 252, 254); g_c_status_bg = RGB(225, 228, 235); g_c_status_fg = RGB(70, 80, 95);
-        g_c_text = RGB(60, 70, 85);
+        g_c_bg = RGB(243, 245, 249); g_c_panel = RGB(255, 255, 255); g_c_section = RGB(28, 39, 56);
+        g_c_edit = RGB(255, 255, 255); g_c_status_bg = RGB(248, 250, 253); g_c_status_fg = RGB(112, 122, 138);
+        g_c_text = RGB(36, 46, 62);
     }
     if (g_bg) DeleteObject(g_bg); if (g_panel_bg) DeleteObject(g_panel_bg);
     if (g_edit_bg) DeleteObject(g_edit_bg); if (g_status_bg) DeleteObject(g_status_bg);
@@ -1946,11 +1970,11 @@ void layout_server_core(int w, int h) {
     SrvRects r; srv_rects(w, h, r);
     if (g_line1) ShowWindow(g_line1, SW_HIDE);
     if (g_line2) ShowWindow(g_line2, SW_HIDE);
-    SetWindowPos(g_ip_label, NULL, 16, 18, w - 620, 28, SWP_NOZORDER);
-    SetWindowPos(g_pwd_check, NULL, w - 600, 18, 150, 28, SWP_NOZORDER);
-    SetWindowPos(g_pwd_edit, NULL, w - 446, 18, 150, 28, SWP_NOZORDER);
-    SetWindowPos(GetDlgItem(g_hwnd, 1021), NULL, w - 292, 18, 80, 28, SWP_NOZORDER);
-    SetWindowPos(g_pwd_status, NULL, w - 204, 18, 188, 28, SWP_NOZORDER);
+    SetWindowPos(g_ip_label, NULL, 24, g_tb_h + 12, w - 660, 32, SWP_NOZORDER);
+    SetWindowPos(g_pwd_check, NULL, w - 640, g_tb_h + 12, 150, 32, SWP_NOZORDER);
+    SetWindowPos(g_pwd_edit, NULL, w - 486, g_tb_h + 12, 150, 32, SWP_NOZORDER);
+    SetWindowPos(GetDlgItem(g_hwnd, 1021), NULL, w - 332, g_tb_h + 12, 84, 32, SWP_NOZORDER);
+    SetWindowPos(g_pwd_status, NULL, w - 244, g_tb_h + 12, 180, 32, SWP_NOZORDER);
     SetWindowPos(g_log_title, NULL, r.logTitle.left, r.logTitle.top, r.logTitle.right - r.logTitle.left, 26, SWP_NOZORDER);
     SetWindowPos(g_log, NULL, r.log.left, r.log.top, r.log.right - r.log.left, r.log.bottom - r.log.top, SWP_NOZORDER);
     SetWindowPos(g_users_title, NULL, r.usersTitle.left, r.usersTitle.top, r.usersTitle.right - r.usersTitle.left, 26, SWP_NOZORDER);
@@ -1959,15 +1983,15 @@ void layout_server_core(int w, int h) {
     SetWindowPos(g_del_room_btn, NULL, r.delRoom.left, r.delRoom.top, r.delRoom.right - r.delRoom.left, r.delRoom.bottom - r.delRoom.top, SWP_NOZORDER);
     SetWindowPos(g_rooms, NULL, r.rooms.left, r.rooms.top, r.rooms.right - r.rooms.left, r.rooms.bottom - r.rooms.top, SWP_NOZORDER);
 
-    int x0 = 16, y1 = r.bottomCard.top + 10, pitch = 34, bh = 28;
+    int x0 = 26, y1 = r.bottomCard.top + 12, pitch = 38, bh = 32;
     int bw = (w - 2 * x0 - 124 - 40) / 4; if (bw > 150) bw = 150; if (bw < 90) bw = 90;
     SetWindowPos(g_kick_btn, NULL, x0, y1, bw, bh, SWP_NOZORDER);
     SetWindowPos(g_mute_btn, NULL, x0 + bw + 10, y1, bw, bh, SWP_NOZORDER);
     SetWindowPos(g_unmute_btn, NULL, x0 + (bw + 10) * 2, y1, bw, bh, SWP_NOZORDER);
     SetWindowPos(g_refresh_btn, NULL, x0 + (bw + 10) * 3, y1, bw, bh, SWP_NOZORDER);
-    if (g_dark_check) SetWindowPos(g_dark_check, NULL, w - 16 - 114 - 96, y1 + 3, 88, bh - 6, SWP_NOZORDER);
-    SetWindowPos(g_font_up_btn, NULL, w - 16 - 114, y1, 52, bh, SWP_NOZORDER);
-    SetWindowPos(g_font_down_btn, NULL, w - 16 - 52, y1, 52, bh, SWP_NOZORDER);
+    if (g_dark_check) SetWindowPos(g_dark_check, NULL, w - 26 - 114 - 100, y1 + 3, 92, bh - 6, SWP_NOZORDER);
+    SetWindowPos(g_font_up_btn, NULL, w - 26 - 114, y1, 52, bh, SWP_NOZORDER);
+    SetWindowPos(g_font_down_btn, NULL, w - 26 - 52, y1, 52, bh, SWP_NOZORDER);
 
     int y2 = y1 + pitch;
     SetWindowPos(g_ban_ip_edit, NULL, x0, y2, 240, bh, SWP_NOZORDER);
@@ -1994,7 +2018,7 @@ void layout_server_core(int w, int h) {
         SetWindowPos(g_chat_edit, NULL, x0 + 84, y5, cw2, bh, SWP_NOZORDER);
         SetWindowPos(g_chat_btn, NULL, w - 16 - 150, y5, 150, bh, SWP_NOZORDER);
     }
-    if (g_status) SetWindowPos(g_status, NULL, 0, h - 34, w, 32, SWP_NOZORDER);
+    if (g_status) SetWindowPos(g_status, NULL, 12, h - 30, w - 24, 26, SWP_NOZORDER);
     InvalidateRect(g_hwnd, NULL, TRUE);
 }
 void remove_tray_icon();
@@ -2008,12 +2032,11 @@ static void srv_shift_children(int dy) {
 }
 void layout_server(int w, int h) {
     if (!g_hwnd) return;
-    g_tb_h = 40;
-    layout_server_core(w, h - g_tb_h);
-    srv_shift_children(g_tb_h);
-    if (g_tb_quit) SetWindowPos(g_tb_quit, NULL, w - 196, 4, 100, g_tb_h - 8, SWP_NOZORDER);
-    if (g_tb_close) SetWindowPos(g_tb_close, NULL, w - 90, 4, 44, g_tb_h - 8, SWP_NOZORDER);
-    if (g_tb_min) SetWindowPos(g_tb_min, NULL, w - 138, 4, 44, g_tb_h - 8, SWP_NOZORDER);
+    g_tb_h = 46;
+    layout_server_core(w, h);
+    if (g_tb_quit) SetWindowPos(g_tb_quit, NULL, w - 192, 2, 88, g_tb_h - 5, SWP_NOZORDER);
+    if (g_tb_min) SetWindowPos(g_tb_min, NULL, w - 98, 2, 46, g_tb_h - 5, SWP_NOZORDER);
+    if (g_tb_close) SetWindowPos(g_tb_close, NULL, w - 48, 2, 46, g_tb_h - 5, SWP_NOZORDER);
 }
 void srv_quit(HWND hwnd) {
     server_running = false;
@@ -2027,33 +2050,43 @@ void srv_quit(HWND hwnd) {
 }
 void draw_srv_tb_button(DRAWITEMSTRUCT* d) {
     RECT r = d->rcItem; bool pressed = (d->itemState & ODS_SELECTED) != 0;
-    COLORREF bg = pressed ? RGB(70, 122, 245) : COLOR_ACCENT;
-    HBRUSH bb = CreateSolidBrush(bg); FillRect(d->hDC, &r, bb); DeleteObject(bb);
+    HBRUSH bb = CreateSolidBrush(pressed ? RGB(238, 242, 249) : COLOR_PANEL_BG); FillRect(d->hDC, &r, bb); DeleteObject(bb);
     HDC dc = d->hDC; int cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
-    HPEN pen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255)); HPEN op = (HPEN)SelectObject(dc, pen);
-    if (d->CtlID == 1081) { MoveToEx(dc, cx - 7, cy, NULL); LineTo(dc, cx + 7, cy); }
-    else if (d->CtlID == 1082) {
-        MoveToEx(dc, cx - 5, cy - 5, NULL); LineTo(dc, cx + 5, cy + 5);
-        MoveToEx(dc, cx + 5, cy - 5, NULL); LineTo(dc, cx - 5, cy + 5);
-    } else {
-        Arc(dc, cx - 7, cy - 9, cx + 7, cy + 5, cx + 7, cy - 2, cx - 7, cy - 2);
-        MoveToEx(dc, cx, cy - 12, NULL); LineTo(dc, cx, cy - 2);
-        SelectObject(dc, op); DeleteObject(pen); pen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255)); op = (HPEN)SelectObject(dc, pen);
-        SetTextColor(dc, RGB(255, 255, 255)); SetBkMode(dc, TRANSPARENT);
-        RECT tr = { r.left + 6, r.top, r.right - 28, r.bottom };
-        HFONT of = (HFONT)SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-        DrawTextA(dc, "退出程序", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (d->CtlID == 1083) {
+        SetTextColor(dc, pressed ? RGB(28, 78, 200) : RGB(45, 104, 235)); SetBkMode(dc, TRANSPARENT);
+        HFONT of = (HFONT)SelectObject(dc, g_font);
+        RECT tr = r; tr.bottom += 1;
+        DrawTextA(dc, "退出程序", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dc, of);
+        return;
+    }
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(126, 136, 152)); HPEN op = (HPEN)SelectObject(dc, pen);
+    if (d->CtlID == 1081) { MoveToEx(dc, cx - 8, cy, NULL); LineTo(dc, cx + 8, cy); }
+    else {
+        MoveToEx(dc, cx - 6, cy - 6, NULL); LineTo(dc, cx + 6, cy + 6);
+        MoveToEx(dc, cx + 6, cy - 6, NULL); LineTo(dc, cx - 6, cy + 6);
     }
     SelectObject(dc, op); DeleteObject(pen);
 }
 void draw_title_strip(HDC hdc, int w) {
     RECT r = { 0, 0, w, g_tb_h };
-    HBRUSH bb = CreateSolidBrush(COLOR_ACCENT); FillRect(hdc, &r, bb); DeleteObject(bb);
-    HFONT of = (HFONT)SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
-    SetTextColor(hdc, RGB(255, 255, 255)); SetBkMode(hdc, TRANSPARENT);
-    RECT tr = { 14, 0, w - 210, g_tb_h };
-    DrawTextA(hdc, "局域网聊天服务器 v8.9.2", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    HBRUSH bb = CreateSolidBrush(COLOR_PANEL_BG); FillRect(hdc, &r, bb); DeleteObject(bb);
+    HBRUSH lb = CreateSolidBrush(RGB(228, 232, 241));
+    RECT lr = { 0, g_tb_h - 1, w, g_tb_h }; FillRect(hdc, &lr, lb); DeleteObject(lb);
+    HFONT of = (HFONT)SelectObject(hdc, g_title_font);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, g_c_section);
+    RECT tr = { 24, 0, 24 + 10 * current_font_size, g_tb_h };
+    DrawTextA(hdc, "局域网聊天", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    SIZE sz; sz.cx = 0; sz.cy = 0; GetTextExtentPoint32A(hdc, "局域网聊天", 10, &sz);
+    SelectObject(hdc, g_font);
+    SetTextColor(hdc, RGB(138, 148, 164));
+    RECT tr2 = { 30 + sz.cx, 0, 130 + sz.cx, g_tb_h };
+    DrawTextA(hdc, "服务器", -1, &tr2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    SelectObject(hdc, g_small_font);
+    SetTextColor(hdc, RGB(160, 169, 183));
+    RECT tr3 = { 106 + sz.cx, 0, 210 + sz.cx, g_tb_h };
+    DrawTextA(hdc, "v8.9.2", -1, &tr3, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
     SelectObject(hdc, of);
 }
 void add_tray_icon() {
@@ -2075,25 +2108,25 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE: {
             g_hwnd = hwnd; LoadLibraryA("msftedit.dll"); create_fonts();
-            g_tb_h = 40;
+            g_tb_h = 46;
             g_tb_min = CreateWindowExA(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, hwnd, (HMENU)1081, NULL, NULL);
             g_tb_close = CreateWindowExA(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, hwnd, (HMENU)1082, NULL, NULL);
             g_tb_quit = CreateWindowExA(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, hwnd, (HMENU)1083, NULL, NULL);
             g_bg = CreateSolidBrush(COLOR_BG); g_panel_bg = CreateSolidBrush(COLOR_PANEL_BG); g_edit_bg = CreateSolidBrush(COLOR_EDIT_BG); g_status_bg = CreateSolidBrush(COLOR_STATUS_BG);
-            g_ip_label = CreateWindowExA(0, "STATIC", "  * 正在获取服务器信息...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 10, 620, 36, hwnd, NULL, NULL, NULL);
-            g_pwd_check = CreateWindowExA(0, "BUTTON", "[ ] 启用密码", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 640, 10, 160, 36, hwnd, (HMENU)1020, NULL, NULL);
-            g_pwd_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL, 805, 10, 160, 36, hwnd, NULL, NULL, NULL);
+            g_ip_label = CreateWindowExA(0, "STATIC", "正在获取服务器信息...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 10, 620, 36, hwnd, NULL, NULL, NULL);
+            g_pwd_check = CreateWindowExA(0, "BUTTON", "启用密码", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 640, 10, 160, 36, hwnd, (HMENU)1020, NULL, NULL);
+            g_pwd_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, 805, 10, 160, 36, hwnd, NULL, NULL, NULL);
             SendMessageA(g_pwd_edit, EM_SETLIMITTEXT, 32, 0); CreateWindowExA(0, "BUTTON", "应用", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 970, 10, 90, 36, hwnd, (HMENU)1021, NULL, NULL);
-            g_pwd_status = CreateWindowExA(0, "STATIC", "  (o) 密码: 未启用", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 1065, 10, 120, 36, hwnd, NULL, NULL, NULL);
-            g_dark_check = CreateWindowExA(0, "BUTTON", "[ ] 深色", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 1160, 622, 84, 32, hwnd, (HMENU)1022, NULL, NULL);
+            g_pwd_status = CreateWindowExA(0, "STATIC", "密码: 未启用", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 1065, 10, 120, 36, hwnd, NULL, NULL, NULL);
+            g_dark_check = CreateWindowExA(0, "BUTTON", "深色", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 1160, 622, 84, 32, hwnd, (HMENU)1022, NULL, NULL);
             g_line1 = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ, 8, 54, 1180, 2, hwnd, NULL, NULL, NULL);
-            g_log_title = CreateWindowExA(0, "STATIC", "  # 聊天记录", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 64, 660, 32, hwnd, NULL, NULL, NULL);
-            g_log = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_BORDER, 8, 100, 660, 500, hwnd, NULL, NULL, NULL);
-            SendMessageA(g_log, EM_SETBKGNDCOLOR, 0, COLOR_EDIT_BG); g_users_title = CreateWindowExA(0, "STATIC", "  # 在线用户", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 64, 508, 32, hwnd, NULL, NULL, NULL);
-            g_users = CreateWindowExA(0, "LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 680, 100, 508, 180, hwnd, (HMENU)100, NULL, NULL);
-            g_rooms_title = CreateWindowExA(0, "STATIC", "  # 房间列表", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 290, 508, 32, hwnd, NULL, NULL, NULL);
-            g_rooms = CreateWindowExA(0, "LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 680, 326, 360, 180, hwnd, NULL, NULL, NULL);
-            g_del_room_btn = CreateWindowExA(0, "BUTTON", "X 删除房间", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1050, 326, 138, 44, hwnd, (HMENU)1010, NULL, NULL);
+            g_log_title = CreateWindowExA(0, "STATIC", "聊天记录", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 64, 660, 32, hwnd, NULL, NULL, NULL);
+            g_log = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 8, 100, 660, 500, hwnd, NULL, NULL, NULL);
+            SendMessageA(g_log, EM_SETBKGNDCOLOR, 0, COLOR_EDIT_BG); g_users_title = CreateWindowExA(0, "STATIC", "在线用户", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 64, 508, 32, hwnd, NULL, NULL, NULL);
+            g_users = CreateWindowExA(0, "LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 680, 100, 508, 180, hwnd, (HMENU)100, NULL, NULL);
+            g_rooms_title = CreateWindowExA(0, "STATIC", "房间列表", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 290, 508, 32, hwnd, NULL, NULL, NULL);
+            g_rooms = CreateWindowExA(0, "LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 680, 326, 360, 180, hwnd, NULL, NULL, NULL);
+            g_del_room_btn = CreateWindowExA(0, "BUTTON", "删除房间", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1050, 326, 138, 44, hwnd, (HMENU)1010, NULL, NULL);
             g_line2 = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ, 8, 610, 1180, 2, hwnd, NULL, NULL, NULL);
             g_kick_btn = CreateWindowExA(0, "BUTTON", "踢出用户", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 8, 622, 170, 44, hwnd, (HMENU)1003, NULL, NULL);
             g_mute_btn = CreateWindowExA(0, "BUTTON", "禁言用户", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 186, 622, 170, 44, hwnd, (HMENU)1004, NULL, NULL);
@@ -2101,26 +2134,32 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_refresh_btn = CreateWindowExA(0, "BUTTON", "刷新列表", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 542, 622, 170, 44, hwnd, (HMENU)1008, NULL, NULL);
             g_font_up_btn = CreateWindowExA(0, "BUTTON", "A+", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1080, 622, 60, 44, hwnd, (HMENU)2031, NULL, NULL);
             g_font_down_btn = CreateWindowExA(0, "BUTTON", "A-", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1148, 622, 60, 44, hwnd, (HMENU)2032, NULL, NULL);
-            g_ban_ip_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 8, 672, 200, 36, hwnd, NULL, NULL, NULL);
+            g_ban_ip_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 8, 672, 200, 36, hwnd, NULL, NULL, NULL);
             g_ban_ip_btn = CreateWindowExA(0, "BUTTON", "封禁 IP", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 216, 672, 90, 36, hwnd, (HMENU)1100, NULL, NULL);
             g_unban_ip_btn = CreateWindowExA(0, "BUTTON", "解封 IP", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 314, 672, 100, 36, hwnd, (HMENU)1101, NULL, NULL);
             g_banlist_btn = CreateWindowExA(0, "BUTTON", "黑名单", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 422, 672, 110, 36, hwnd, (HMENU)1102, NULL, NULL);
-            g_room_label = CreateWindowExA(0, "STATIC", "  + 新房间:", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 718, 95, 36, hwnd, NULL, NULL, NULL);
-            g_room_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 100, 718, 150, 36, hwnd, NULL, NULL, NULL);
-            g_room_private_check = CreateWindowExA(0, "BUTTON", "[ ] 私密", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 258, 718, 90, 36, hwnd, (HMENU)1103, NULL, NULL);
-            g_room_pwd_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL, 354, 718, 130, 36, hwnd, NULL, NULL, NULL);
-            g_add_room_btn = CreateWindowExA(0, "BUTTON", "+ 添加", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 492, 718, 74, 36, hwnd, (HMENU)1007, NULL, NULL);
-            g_help_btn = CreateWindowExA(0, "BUTTON", "? 帮助", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 574, 718, 74, 36, hwnd, (HMENU)1009, NULL, NULL);
-            g_notice_label = CreateWindowExA(0, "STATIC", "  ! 公告:", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 762, 90, 40, hwnd, NULL, NULL, NULL);
-            g_notice_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 102, 762, 900, 40, hwnd, NULL, NULL, NULL);
-    g_chat_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 102, 808, 800, 40, hwnd, (HMENU)1070, NULL, NULL);
+            g_room_label = CreateWindowExA(0, "STATIC", "新房间", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 718, 95, 36, hwnd, NULL, NULL, NULL);
+            g_room_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 100, 718, 150, 36, hwnd, NULL, NULL, NULL);
+            g_room_private_check = CreateWindowExA(0, "BUTTON", "私密", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 258, 718, 90, 36, hwnd, (HMENU)1103, NULL, NULL);
+            g_room_pwd_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, 354, 718, 130, 36, hwnd, NULL, NULL, NULL);
+            g_add_room_btn = CreateWindowExA(0, "BUTTON", "添加", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 492, 718, 74, 36, hwnd, (HMENU)1007, NULL, NULL);
+            g_help_btn = CreateWindowExA(0, "BUTTON", "帮助", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 574, 718, 74, 36, hwnd, (HMENU)1009, NULL, NULL);
+            g_notice_label = CreateWindowExA(0, "STATIC", "公告", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 762, 90, 40, hwnd, NULL, NULL, NULL);
+            g_notice_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 102, 762, 900, 40, hwnd, NULL, NULL, NULL);
+    g_chat_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 102, 808, 800, 40, hwnd, (HMENU)1070, NULL, NULL);
     g_chat_btn = CreateWindowExA(0, "BUTTON", "发言", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 910, 808, 150, 40, hwnd, (HMENU)1071, NULL, NULL);
             g_send_notice_btn = CreateWindowExA(0, "BUTTON", "发送公告", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1010, 762, 178, 40, hwnd, (HMENU)1006, NULL, NULL);
-            g_status = CreateWindowExA(0, "STATIC", "  * 服务器启动中...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 790, 1200, 32, hwnd, NULL, NULL, NULL);
+            g_status = CreateWindowExA(0, "STATIC", "服务器启动中...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 790, 1200, 32, hwnd, NULL, NULL, NULL);
             refresh_all_fonts();
+            SendMessageA(g_users, LB_SETITEMHEIGHT, 0, 26);
+            SendMessageA(g_rooms, LB_SETITEMHEIGHT, 0, 26);
+            for (HWND ch = GetWindow(hwnd, GW_CHILD); ch; ch = GetWindow(ch, GW_HWNDNEXT)) {
+                char cls[64] = ""; GetClassNameA(ch, cls, 64);
+                if (strcmp(cls, "Edit") == 0) SendMessageA(ch, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(10, 10));
+            }
             rooms_map["大厅"] = {"大厅", false, ""}; rooms_map["技术"] = {"技术", false, ""}; rooms_map["闲聊"] = {"闲聊", false, ""}; rooms_map["游戏"] = {"游戏", false, ""}; rooms_map["音乐"] = {"音乐", false, ""};
             load_server_config();
-            if (password_enabled) { SetWindowTextA(g_pwd_edit, server_password.c_str()); SendMessageA(g_pwd_check, BM_SETCHECK, BST_CHECKED, 0); SetWindowTextA(g_pwd_status, "  (o) 密码: 已启用"); }
+            if (password_enabled) { SetWindowTextA(g_pwd_edit, server_password.c_str()); SendMessageA(g_pwd_check, BM_SETCHECK, BST_CHECKED, 0); SetWindowTextA(g_pwd_status, "密码: 已启用"); }
             update_lists();
             
             thread([](){
@@ -2144,7 +2183,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 listen(ss, MAX_CLIENTS + 10);
                 char hostname[256]; gethostname(hostname, sizeof(hostname)); hostent* host = gethostbyname(hostname);
                 if (host) { for (int i = 0; host->h_addr_list[i]; i++) { in_addr ip; memcpy(&ip, host->h_addr_list[i], sizeof(ip)); string ip_str = inet_ntoa(ip); if (ip_str != "127.0.0.1" && ip_str.find("169.254") != 0) { server_ip = ip_str; break; } } }
-                SetWindowTextA(g_ip_label, ("  * 服务器 IP: " + server_ip + "    端口: " + to_string(g_port)).c_str()); add_log("服务器已启动 IP: " + server_ip, RGB(0, 150, 0));
+                SetWindowTextA(g_ip_label, ("服务器 IP: " + server_ip + "    端口: " + to_string(g_port)).c_str()); add_log("服务器已启动 IP: " + server_ip, RGB(0, 150, 0));
                 while (server_running) {
                     SOCKET cs = accept(ss, nullptr, nullptr);
                     if (cs == INVALID_SOCKET) {
@@ -2168,10 +2207,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             PAINTSTRUCT ps; HDC hdcp = BeginPaint(hwnd, &ps);
             RECT rcp; GetClientRect(hwnd, &rcp);
             FillRect(hdcp, &rcp, g_bg);
-            SetViewportOrgEx(hdcp, 0, g_tb_h, NULL);
-            draw_server_cards(hdcp, rcp.right, rcp.bottom - g_tb_h);
-            SetViewportOrgEx(hdcp, 0, 0, NULL);
+            draw_server_cards(hdcp, rcp.right, rcp.bottom);
             draw_title_strip(hdcp, rcp.right);
+            { HBRUSH sb = CreateSolidBrush(COLOR_STATUS_BG); RECT sr = { 0, rcp.bottom - 32, rcp.right, rcp.bottom - 31 }; FillRect(hdcp, &sr, sb); DeleteObject(sb); }
             EndPaint(hwnd, &ps);
             break;
         }
@@ -2211,11 +2249,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == 1081) { ShowWindow(hwnd, SW_MINIMIZE); return 0; }
             if (id == 1082) { PostMessageA(hwnd, WM_CLOSE, 0, 0); return 0; }
             if (id == 1083) { save_server_config(); srv_quit(hwnd); return 0; }
-            if (id == 1022) { bool d = (SendMessageA(g_dark_check, BM_GETCHECK, 0, 0) == BST_CHECKED); apply_server_theme(d); SetWindowTextA(g_dark_check, d ? "[√] 深色" : "[ ] 深色"); return 0; }
+            if (id == 1022) { bool d = (SendMessageA(g_dark_check, BM_GETCHECK, 0, 0) == BST_CHECKED); apply_server_theme(d); SetWindowTextA(g_dark_check, d ? "[√] 深色" : "深色"); return 0; }
             if (id == 1021) {
                 bool checked = (SendMessageA(g_pwd_check, BM_GETCHECK, 0, 0) == BST_CHECKED); char pwd[256]; GetWindowTextA(g_pwd_edit, pwd, 256);
-                if (checked) { if (strlen(pwd) == 0) { MessageBoxA(hwnd, "请输入密码", "提示", MB_OK); return 0; } server_password = pwd; password_enabled = true; SetWindowTextA(g_pwd_status, "  (o) 密码: 已启用"); }
-                else { password_enabled = false; server_password = ""; SetWindowTextA(g_pwd_edit, ""); SetWindowTextA(g_pwd_status, "  (o) 密码: 未启用"); }
+                if (checked) { if (strlen(pwd) == 0) { MessageBoxA(hwnd, "请输入密码", "提示", MB_OK); return 0; } server_password = pwd; password_enabled = true; SetWindowTextA(g_pwd_status, "密码: 已启用"); }
+                else { password_enabled = false; server_password = ""; SetWindowTextA(g_pwd_edit, ""); SetWindowTextA(g_pwd_status, "密码: 未启用"); }
                 save_server_config();
             }
             else if (id == 1006) { char n[512]; GetWindowTextA(g_notice_edit, n, 512); if (strlen(n) > 0) { broadcast_all("[公告] " + string(n)); SetWindowTextA(g_notice_edit, ""); } }
