@@ -2852,15 +2852,10 @@ void draw_quit_button(DRAWITEMSTRUCT* d) {
     COLORREF fg = pressed ? t.titlebar : RGB(240, 246, 255);
     HFONT old = (HFONT)SelectObject(d->hDC, g_small_font);
     SetTextColor(d->hDC, fg); SetBkMode(d->hDC, TRANSPARENT);
-    RECT tr = { r.left + SC(2), r.top, r.right - SC(30), r.bottom };
+    RECT tr = { r.left + SC(2), r.top, r.right - SC(4), r.bottom };
     DrawTextA(d->hDC, "ÍË³ö³ÌÐò", -1, &tr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     SelectObject(d->hDC, old);
-    int cx = r.right - SC(19), cy = r.top + h / 2;
-    HPEN pen = CreatePen(PS_SOLID, 1, fg);
-    HPEN op = (HPEN)SelectObject(d->hDC, pen);
-    Arc(d->hDC, cx - SC(7), cy - SC(7), cx + SC(7), cy + SC(7), cx + SC(7), cy + SC(2), cx - SC(7), cy + SC(2));
-    MoveToEx(d->hDC, cx, cy - SC(10), NULL); LineTo(d->hDC, cx, cy);
-    SelectObject(d->hDC, op); DeleteObject(pen);
+
 }
 void draw_titlebar(HDC hdc, int w) {
     ThemeFull& t = g_themes_full[current_theme];
