@@ -1,0 +1,30 @@
+# 编译产物
+*.o
+*.obj
+*.exe
+*.a
+*.lib
+*.res
+
+# 运行期配置（含密钥，绝不入库）
+client_config.ini
+server_config.ini
+*.ini.bak
+
+# 聊天与日志
+chat_*.log
+*.log
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+*~
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# 临时打包目录
+build/
+dist/
