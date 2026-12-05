@@ -1,33 +1,21 @@
-局域网聊天（LAN Chat）软件许可协议
+MIT License
 
-版权所有 (C) 2026 yangziyu114515。保留一切权利。
+Copyright (c) 2026 yangziyu114515
 
-一、适用范围
-本协议适用于 v8.9.0 及之后发布的所有版本。v8.8.6 及更早版本在其发布时适用的许可证继续有效，不因本协议生效而改变。
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-二、授权内容
-在您遵守本协议的前提下，作者授予您一项有限的、非独占的、不可转让的许可：
-1. 在您拥有或有权管理的计算机上安装并运行本软件的成品程序；
-2. 为您组织内部的局域网通讯目的使用本软件，不以营利为目的对外提供接入服务。
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-三、限制
-未经作者书面许可，您不得：
-1. 复制、发布、出租、出售、转授权或以任何形式向第三方提供本软件的全部或部分；
-2. 对本软件进行反编译、反汇编、逆向工程，或试图获取其源代码、算法与内部实现；
-3. 修改、去除、遮蔽软件中的版权声明、版本标识、作者标识或界面中的品牌信息；
-4. 将本软件或由其衍生的服务用于商业转售、捆绑销售、付费代维等营利行为；
-5. 将本软件用于违反中华人民共和国法律法规的活动。
-
-四、源代码
-本软件不公开源代码。任何渠道获得的源代码文件（如有）均不构成授权，作者保留全部著作权。
-
-五、免责声明
-本软件按「现状」提供，不附带任何明示或默示的担保，包括但不限于适销性、特定用途适用性与不侵权担保。
-本软件采用明文网络传输，仅适用于可信局域网环境。您应自行评估使用环境的安全性，因网络暴露、数据泄露、设备损坏或业务中断造成的损失，作者不承担责任。
-在适用法律允许的最大范围内，作者不对任何直接、间接、附带、特殊或后果性损失承担责任。
-
-六、协议终止
-您违反上述任一条款时，本许可自动终止，您应立即停止使用并删除本软件的全部副本。
-
-七、其他
-本协议未尽事宜，适用中华人民共和国法律。作者对本协议拥有最终解释权。
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
