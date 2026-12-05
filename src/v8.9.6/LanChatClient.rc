@@ -1,8 +1,8 @@
 #include <windows.h>
-1 ICON "lanchat.ico"
+1 ICON "../../lanchat.ico"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 8,9,1,0
-PRODUCTVERSION 8,9,1,0
+FILEVERSION 8,9,6,0
+PRODUCTVERSION 8,9,6,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x4L
@@ -14,12 +14,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LanChat Studio"
             VALUE "FileDescription", "LanChat Client"
-            VALUE "FileVersion", "8.9.1.0"
+            VALUE "FileVersion", "8.9.6.0"
             VALUE "InternalName", "LanChatClient"
             VALUE "LegalCopyright", "Copyright (c) 2026"
             VALUE "OriginalFilename", "LanChatClient.exe"
             VALUE "ProductName", "LAN CHAT"
-            VALUE "ProductVersion", "8.9.1.0"
+            VALUE "ProductVersion", "8.9.6.0"
         END
     END
     BLOCK "VarFileInfo"

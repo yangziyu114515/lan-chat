@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>局域网聊天 LAN Chat — 1 MB 的 Windows 局域网聊天工具</title>
+<meta name="description" content="用 C++ 和 Win32 API 写的局域网聊天工具。两个单文件 exe，静态链接，不装运行库，双击即用。支持多房间、文件断点续传、语音消息、AI 助手。">
+<style>
+  :root{
+    --blue:#2d68eb; --blue-d:#1d4ed8; --ink:#152036; --sub:#5f6b80;
+    --line:#e4e9f2; --bg:#f6f8fc; --card:#ffffff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:16px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+  a{color:var(--blue);text-decoration:none}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  header{background:linear-gradient(160deg,#1b45b8,#2d68eb 55%,#4a86f7);color:#fff;padding:64px 0 72px}
+  header h1{margin:0 0 14px;font-size:40px;letter-spacing:.5px}
+  header p{margin:0;font-size:18px;opacity:.92;max-width:720px}
+  .tagline{margin-top:18px;font-size:14px;opacity:.75}
+  .btns{margin-top:28px;display:flex;gap:12px;flex-wrap:wrap}
+  .btn{display:inline-block;padding:11px 22px;border-radius:10px;font-weight:600;background:#fff;color:var(--blue-d)}
+  .btn.ghost{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.45)}
+  .shot{margin-top:-40px}
+  .shot img{width:100%;border-radius:14px;box-shadow:0 18px 50px rgba(18,38,80,.22);display:block}
+  section{padding:56px 0}
+  h2{font-size:26px;margin:0 0 22px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+  .card h3{margin:0 0 8px;font-size:16px}
+  .card p{margin:0;color:var(--sub);font-size:14px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .two img{width:100%;border:1px solid var(--line);border-radius:12px;display:block;background:#fff}
+  ol.steps{padding-left:20px;color:var(--sub)}
+  ol.steps li{margin:8px 0}
+  code{background:#eef2f9;padding:2px 6px;border-radius:5px;font-size:14px}
+  pre{background:#0f172a;color:#dfe7f5;padding:16px 18px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.6}
+  footer{border-top:1px solid var(--line);padding:28px 0 48px;color:var(--sub);font-size:14px}
+  @media (max-width:720px){.two{grid-template-columns:1fr}header h1{font-size:30px}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <h1>局域网聊天 LAN Chat</h1>
+    <p>一个 1 MB 的 Windows 局域网聊天工具。两个 exe，双击就能用——不用装运行库、不用配服务器、不需要联网。</p>
+    <div class="tagline">C++ / Win32 API · 单文件源码 · 静态链接 · v8.9.6</div>
+    <div class="btns">
+      <a class="btn" href="https://github.com/yangziyu114515/lan-chat/releases/latest">下载最新版</a>
+      <a class="btn ghost" href="https://github.com/yangziyu114515/lan-chat">GitHub 源码</a>
+      <a class="btn ghost" href="https://gitee.com/yangziyu114515/lan-chat/releases">Gitee 发行版</a>
+    </div>
+  </div>
+</header>
+
+<div class="wrap shot">
+  <img src="screenshots/hero.png" alt="局域网聊天客户端与服务器扫描窗口">
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>能做的事</h2>
+    <div class="grid">
+      <div class="card"><h3>多房间聊天</h3><p>房间列表、私聊、@提醒、@所有人、引用回复、消息回执、2 分钟内撤回。</p></div>
+      <div class="card"><h3>文件与图片</h3><p>拖拽发送，200 MB 大文件分块传输，断点续传，图片直达预览。</p></div>
+      <div class="card"><h3>语音消息</h3><p>30 秒 WAV，走现有消息通道，不开新端口，收下就能播放。</p></div>
+      <div class="card"><h3>导出记录</h3><p>一键导出当前房间为自包含 HTML，双击用浏览器打开，样式齐全。</p></div>
+      <div class="card"><h3>服务端管理</h3><p>房间增删、踢人、禁言、封 IP、公告、房间密码、在线列表一屏看完。</p></div>
+      <div class="card"><h3>界面</h3><p>圆角卡片、深蓝标题、深浅主题与跟随系统、字号可调，没有系统灰边。</p></div>
+    </div>
+  </div>
+</section>
+
+<section style="background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+  <div class="wrap">
+    <h2>两张界面</h2>
+    <div class="two">
+      <figure style="margin:0">
+        <img src="screenshots/client.png" alt="客户端主界面">
+        <figcaption style="color:var(--sub);font-size:14px;margin-top:8px">客户端：房间、在线用户、聊天区、消息输入</figcaption>
+      </figure>
+      <figure style="margin:0">
+        <img src="screenshots/server.png" alt="服务端主界面">
+        <figcaption style="color:var(--sub);font-size:14px;margin-top:8px">服务端：运行日志、在线用户、房间列表与管理</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>三分钟跑起来</h2>
+    <ol class="steps">
+      <li>下载 <code>lan-chat_v8.9.6.zip</code>，解压到一个文件夹。</li>
+      <li>在一台机器上双击 <code>服务器_v8.9.6.exe</code>，记下窗口里显示的 IP 和端口（默认 8888）。</li>
+      <li>其他机器双击 <code>client_v8.9.6.exe</code>，填昵称 → 点「扫描」→ 双击找到的服务器。</li>
+    </ol>
+    <p style="color:var(--sub);font-size:14px">同一个路由器或交换机下就行，不需要公网 IP。首次运行 Windows 会问一次防火墙权限，允许即可。</p>
+  </div>
+</section>
+
+<section style="background:#fff;border-top:1px solid var(--line)">
+  <div class="wrap">
+    <h2>从源码编译</h2>
+    <p style="color:var(--sub)">源码在仓库 <code>src/v8.9.6/</code> 下，两个 cpp 互相独立，用 Dev-C++ 自带的 MinGW64 即可，不需要第三方库。</p>
+<pre>g++ -c client_v8.9.6.cpp -o client.o -std=c++11 -O2
+windres -i LanChatClient.rc -o client_res.o
+g++ client.o client_res.o -o client_v8.9.6.exe ^
+    -lws2_32 -lshell32 -lcomctl32 -lgdi32 -lcomdlg32 -lwinhttp ^
+    -lgdiplus -ldwmapi -lole32 -luuid -lversion -lwinmm ^
+    -std=c++11 -O2 -mwindows -static -s</pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    MIT License · <a href="https://github.com/yangziyu114515/lan-chat">GitHub</a> · <a href="https://gitee.com/yangziyu114515/lan-chat">Gitee</a>
+  </div>
+</footer>
+
+</body>
+</html>

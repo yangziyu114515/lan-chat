@@ -29,7 +29,7 @@
 
 using namespace std;
 
-// ============ WinHTTP ¶¯Ì¬¼ÓÔØ ============
+// ============ WinHTTP åŠ¨æ€åŠ è½½ ============
 typedef PVOID HINTERNET;
 typedef unsigned short INTERNET_PORT;
 #define INTERNET_DEFAULT_HTTP_PORT      80
@@ -96,16 +96,16 @@ bool load_winhttp_srv() {
     return _WinHttpOpen != NULL;
 }
 
-// ============ ÅäÖÃÓëÈ«¾Ö±äÁ¿ ============
-#define MY_VERSION "8.9.4"
+// ============ é…ç½®ä¸å…¨å±€å˜é‡ ============
+#define MY_VERSION "8.9.3"
 #define GITEE_OWNER "yangziyu114515"
 #define GITEE_REPO  "lan-chat"
 #define WM_UPDATE_FOUND (WM_USER + 500)
 #define WM_TRAYICON (WM_USER + 300)
 const int MAX_CLIENTS = 100;
 const int PORT = 8888;
-int g_port = PORT;      // Êµ¼Ê¼àÌı¶Ë¿Ú
-int g_pref_port = PORT; // v8.9.2: ÉÏ´Î³É¹¦¼àÌıµÄ¶Ë¿Ú£¬Ğ´½ø server_config.ini
+int g_port = PORT;      // å®é™…ç›‘å¬ç«¯å£
+int g_pref_port = PORT; // v8.9.2: ä¸Šæ¬¡æˆåŠŸç›‘å¬çš„ç«¯å£ï¼Œå†™è¿› server_config.ini
 
 struct RoomInfo { string name; bool is_private; string password; };
 struct UserInfo { string nickname, room, ip; bool muted; time_t join_time, last_active; int message_count; int udp_port; };
@@ -119,12 +119,12 @@ vector<SOCKET> god_subscribers;
 bool server_running = true;
 SOCKET g_listen_sock = INVALID_SOCKET;
 
-// ¿Í»§¶Ë¸üĞÂ / µôÏßÕÙ»Ø£º¼Ç×¡êÇ³ÆÓëÆäÔ­·¿¼ä£¬µÈËü×Ô¶¯»ØÀ´
+// å®¢æˆ·ç«¯æ›´æ–° / æ‰çº¿å¬å›ï¼šè®°ä½æ˜µç§°ä¸å…¶åŸæˆ¿é—´ï¼Œç­‰å®ƒè‡ªåŠ¨å›æ¥
 struct PendingReturn { string room; time_t when; };
 map<string, PendingReturn> g_pending_return;
 mutex g_pending_mutex;
 
-// ±¾µØÕËºÅ£¨êÇ³Æ + ÃÜÂë£¬²»ÒÀÀµÓÊÏä£©
+// æœ¬åœ°è´¦å·ï¼ˆæ˜µç§° + å¯†ç ï¼Œä¸ä¾èµ–é‚®ç®±ï¼‰
 map<string, string> g_accounts;
 mutex g_acc_mutex;
 string g_accounts_path;
@@ -147,35 +147,9 @@ void accounts_save() {
     for (auto& kv : g_accounts) f << kv.first << "|" << kv.second << "\n";
     f.close();
 }
-// ÕËºÅÉèÖÃ£¨ËæÕËºÅÇ¨ÒÆ£¬µÇÂ¼ºóÀ­È¡/±£´æ£©
-map<string, string> g_acc_settings;
-mutex g_set_mutex;
-string g_acc_set_path;
-
-void acc_settings_load() {
-    ifstream f(g_acc_set_path.c_str());
-    if (!f) return;
-    string line;
-    while (getline(f, line)) {
-        size_t p = line.find('|');
-        if (p == string::npos) continue;
-        string n = line.substr(0, p), v = line.substr(p + 1);
-        if (!n.empty()) g_acc_settings[n] = v;
-    }
-    f.close();
-}
-void acc_settings_save() {
-    ofstream f(g_acc_set_path.c_str(), ios::trunc);
-    if (!f) return;
-    for (auto& kv : g_acc_settings) f << kv.first << "|" << kv.second << "\n";
-    f.close();
-}
-
-
 string server_ip = "127.0.0.1";
 string server_password = "";
 bool password_enabled = false;
-string g_server_tag = "¾ÖÓòÍøÁÄÌì·şÎñÆ÷";
 ofstream chat_log;
 
 struct MessageRecord { string msg_id; SOCKET sender; string sender_nick, room; time_t send_time; };
@@ -247,7 +221,7 @@ COLORREF g_c_text = RGB(36, 46, 62);
 bool g_dark_theme = false;
 HWND g_dark_check = NULL;
 
-// ============ »ù´¡¹¤¾ß ============
+// ============ åŸºç¡€å·¥å…· ============
 string get_time_str() {
     time_t n = time(0); char b[20];
     strftime(b, sizeof(b), "%H:%M:%S", localtime(&n));
@@ -256,30 +230,30 @@ string get_time_str() {
 struct EmojiDef { const char* code; const char* label; COLORREF base; COLORREF deep; int face; };
 
 static const EmojiDef g_emoji_defs[] = {
-    { "smile",    "Î¢Ğ¦",  RGB(255,206, 74), RGB(232,160, 26),  0 },
-    { "grin",     "´óĞ¦",  RGB(255,196, 58), RGB(226,148, 22),  1 },
-    { "joy",      "Ğ¦¿Ş",  RGB(255,210, 86), RGB(228,158, 30),  2 },
-    { "wink",     "Õ£ÑÛ",  RGB(255,214, 98), RGB(230,166, 38),  3 },
-    { "cool",     "¿á",    RGB(255,200, 62), RGB(226,152, 24),  4 },
-    { "love",     "°®ĞÄÑÛ", RGB(255,178,190), RGB(226,108,128),  5 },
-    { "cry",      "¿Ş",    RGB(160,206,255), RGB( 86,148,220),  6 },
-    { "angry",    "ÉúÆø",  RGB(255,138,118), RGB(208, 78, 68),  7 },
-    { "shock",    "Õğ¾ª",  RGB(250,246,238), RGB(198,188,172),  8 },
-    { "think",    "Ë¼¿¼",  RGB(255,208, 82), RGB(226,156, 28),  9 },
-    { "shy",      "º¦Ğß",  RGB(255,190,200), RGB(228,128,148), 10 },
-    { "sleep",    "À§",    RGB(190,200,255), RGB(128,144,222), 11 },
-    { "fire",     "»ğ",    RGB(255,152, 62), RGB(218, 68, 24), 12 },
-    { "star",     "ĞÇ",    RGB(255,226, 92), RGB(220,168, 18), 13 },
-    { "heart",    "ºìĞÄ",  RGB(255,108,132), RGB(198, 38, 68), 14 },
+    { "smile",    "å¾®ç¬‘",  RGB(255,206, 74), RGB(232,160, 26),  0 },
+    { "grin",     "å¤§ç¬‘",  RGB(255,196, 58), RGB(226,148, 22),  1 },
+    { "joy",      "ç¬‘å“­",  RGB(255,210, 86), RGB(228,158, 30),  2 },
+    { "wink",     "çœ¨çœ¼",  RGB(255,214, 98), RGB(230,166, 38),  3 },
+    { "cool",     "é…·",    RGB(255,200, 62), RGB(226,152, 24),  4 },
+    { "love",     "çˆ±å¿ƒçœ¼", RGB(255,178,190), RGB(226,108,128),  5 },
+    { "cry",      "å“­",    RGB(160,206,255), RGB( 86,148,220),  6 },
+    { "angry",    "ç”Ÿæ°”",  RGB(255,138,118), RGB(208, 78, 68),  7 },
+    { "shock",    "éœ‡æƒŠ",  RGB(250,246,238), RGB(198,188,172),  8 },
+    { "think",    "æ€è€ƒ",  RGB(255,208, 82), RGB(226,156, 28),  9 },
+    { "shy",      "å®³ç¾",  RGB(255,190,200), RGB(228,128,148), 10 },
+    { "sleep",    "å›°",    RGB(190,200,255), RGB(128,144,222), 11 },
+    { "fire",     "ç«",    RGB(255,152, 62), RGB(218, 68, 24), 12 },
+    { "star",     "æ˜Ÿ",    RGB(255,226, 92), RGB(220,168, 18), 13 },
+    { "heart",    "çº¢å¿ƒ",  RGB(255,108,132), RGB(198, 38, 68), 14 },
     { "ok",       "OK",    RGB(118,220,160), RGB( 48,158, 98), 15 },
-    { "party",    "Èö»¨",  RGB(255,172,120), RGB(208, 88,158), 16 },
-    { "rain",     "ÏÂÓê",  RGB(150,190,236), RGB( 76,128,200), 17 },
-    { "sun",      "Ì«Ñô",  RGB(255,216, 80), RGB(228,158, 18), 18 },
-    { "moon",     "ÔÂÁÁ",  RGB(250,236,162), RGB(198,178, 88), 19 },
-    { "coffee",   "¿§·È",  RGB(208,162,120), RGB(148, 98, 68), 20 },
-    { "cat",      "Ã¨",    RGB(255,192,152), RGB(224,138, 98), 21 },
-    { "thumbsup", "µãÔŞ",  RGB(255,206,152), RGB(218,158,108), 22 },
-    { "ghost",    "ÓÄÁé",  RGB(232,236,248), RGB(168,178,200), 23 }
+    { "party",    "æ’’èŠ±",  RGB(255,172,120), RGB(208, 88,158), 16 },
+    { "rain",     "ä¸‹é›¨",  RGB(150,190,236), RGB( 76,128,200), 17 },
+    { "sun",      "å¤ªé˜³",  RGB(255,216, 80), RGB(228,158, 18), 18 },
+    { "moon",     "æœˆäº®",  RGB(250,236,162), RGB(198,178, 88), 19 },
+    { "coffee",   "å’–å•¡",  RGB(208,162,120), RGB(148, 98, 68), 20 },
+    { "cat",      "çŒ«",    RGB(255,192,152), RGB(224,138, 98), 21 },
+    { "thumbsup", "ç‚¹èµ",  RGB(255,206,152), RGB(218,158,108), 22 },
+    { "ghost",    "å¹½çµ",  RGB(232,236,248), RGB(168,178,200), 23 }
 };
 static const int g_emoji_count = (int)(sizeof(g_emoji_defs) / sizeof(g_emoji_defs[0]));
 
@@ -322,7 +296,7 @@ static void em_poly(HDC hdc, POINT* pts, int n, COLORREF c) {
     SelectObject(hdc, op); SelectObject(hdc, ob); DeleteObject(br);
 }
 
-// »­Ò»¿Å 24¡Á24 »ù×¼µÄ²ÊÉ«±íÇé£¬s Îª±ß³¤£¬bg ÓÃÓÚÔÂÁÁ/ÓÄÁéÕâÀàĞèÒª¡°ÍÚÉ«¡±µÄĞÎ×´
+// ç”»ä¸€é¢— 24Ã—24 åŸºå‡†çš„å½©è‰²è¡¨æƒ…ï¼Œs ä¸ºè¾¹é•¿ï¼Œbg ç”¨äºæœˆäº®/å¹½çµè¿™ç±»éœ€è¦â€œæŒ–è‰²â€çš„å½¢çŠ¶
 static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
     if (idx < 0 || idx >= g_emoji_count) return;
     if (s < 8) s = 8;
@@ -344,7 +318,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
     }
 
     switch (d.face) {
-    case 0: {   // Î¢Ğ¦
+    case 0: {   // å¾®ç¬‘
         em_ellipse(hdc, cx - s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
         em_ellipse(hdc, cx + s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
         em_ellipse(hdc, cx - s / 5 - eye / 2 + 1, cy - s / 9 - eye / 2 + 1, eye / 3, eye / 3, white);
@@ -352,14 +326,14 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_curve(hdc, cx, cy + s / 9, mouth_w, mouth_amp, dark, s / 14, 1);
         break;
     }
-    case 1: {   // ´óĞ¦
+    case 1: {   // å¤§ç¬‘
         em_ellipse(hdc, cx - s / 5 - eye / 2, cy - s / 8 - eye / 2, eye, eye, dark);
         em_ellipse(hdc, cx + s / 5 - eye / 2, cy - s / 8 - eye / 2, eye, eye, dark);
         em_ellipse(hdc, cx - s / 4, cy + s / 24, s / 2, s / 4, dark);
         em_ellipse(hdc, cx - s / 4 + 2, cy + s / 24 + s / 24, s / 2 - 4, s / 10, RGB(230, 120, 120));
         break;
     }
-    case 2: {   // Ğ¦¿Ş
+    case 2: {   // ç¬‘å“­
         em_curve(hdc, cx - s / 5, cy - s / 12, eye + 2, s / 20, dark, s / 14, -1);
         em_curve(hdc, cx + s / 5, cy - s / 12, eye + 2, s / 20, dark, s / 14, -1);
         em_ellipse(hdc, cx - s / 4, cy + s / 24, s / 2, s / 3, dark);
@@ -368,21 +342,21 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_ellipse(hdc, x + s - s / 8 - s / 12, cy + s / 20, s / 12, s / 7, RGB(90, 170, 240));
         break;
     }
-    case 3: {   // Õ£ÑÛ
+    case 3: {   // çœ¨çœ¼
         em_ellipse(hdc, cx - s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
         em_ellipse(hdc, cx - s / 5 - eye / 2 + 1, cy - s / 9 - eye / 2 + 1, eye / 3, eye / 3, white);
         em_line(hdc, cx + s / 5 - eye / 2, cy - s / 9, cx + s / 5 + eye / 2, cy - s / 9, dark, s / 16);
         em_curve(hdc, cx, cy + s / 10, mouth_w, mouth_amp, dark, s / 14, 1);
         break;
     }
-    case 4: {   // ¿á
+    case 4: {   // é…·
         em_rrect(hdc, cx - s / 3, cy - s / 7, s / 3, s / 7, s / 20, dark);
         em_rrect(hdc, cx + s / 30, cy - s / 7, s / 3, s / 7, s / 20, dark);
         em_line(hdc, cx - s / 3 + s / 3, cy - s / 16, cx + s / 30, cy - s / 16, dark, s / 22);
         em_curve(hdc, cx, cy + s / 9, mouth_w - s / 8, mouth_amp, dark, s / 14, 1);
         break;
     }
-    case 5: {   // °®ĞÄÑÛ
+    case 5: {   // çˆ±å¿ƒçœ¼
         for (int side = -1; side <= 1; side += 2) {
             int hx = cx + side * s / 5;
             em_ellipse(hdc, hx - eye, cy - s / 8 - eye, eye, eye, RGB(232, 40, 76));
@@ -393,7 +367,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_curve(hdc, cx, cy + s / 9, mouth_w, mouth_amp, dark, s / 14, 1);
         break;
     }
-    case 6: {   // ¿Ş
+    case 6: {   // å“­
         em_ellipse(hdc, cx - s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
         em_ellipse(hdc, cx + s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
         em_line(hdc, cx - s / 5, cy - s / 9, cx - s / 5, cy + s / 5, RGB(70, 150, 230), s / 16);
@@ -403,7 +377,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_ellipse(hdc, cx + s / 5 - s / 24, cy + s / 4, s / 12, s / 8, RGB(90, 170, 240));
         break;
     }
-    case 7: {   // ÉúÆø
+    case 7: {   // ç”Ÿæ°”
         em_line(hdc, cx - s / 3, cy - s / 4, cx - s / 10, cy - s / 6, dark, s / 16);
         em_line(hdc, cx + s / 3, cy - s / 4, cx + s / 10, cy - s / 6, dark, s / 16);
         em_ellipse(hdc, cx - s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
@@ -411,13 +385,13 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_curve(hdc, cx, cy + s / 6, mouth_w - s / 8, mouth_amp, dark, s / 14, -1);
         break;
     }
-    case 8: {   // Õğ¾ª
+    case 8: {   // éœ‡æƒŠ
         em_ellipse(hdc, cx - s / 4 - eye / 2, cy - s / 8 - eye / 2, eye + 1, eye + 1, dark);
         em_ellipse(hdc, cx + s / 4 - eye / 2, cy - s / 8 - eye / 2, eye + 1, eye + 1, dark);
         em_ellipse(hdc, cx - s / 10, cy + s / 12, s / 5, s / 4, dark);
         break;
     }
-    case 9: {   // Ë¼¿¼
+    case 9: {   // æ€è€ƒ
         em_ellipse(hdc, cx - s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
         em_ellipse(hdc, cx + s / 5 - eye / 2, cy - s / 9 - eye / 2, eye, eye, dark);
         em_line(hdc, cx - s / 5, cy + s / 6, cx + s / 12, cy + s / 6, dark, s / 16);
@@ -425,7 +399,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_ellipse(hdc, x + s - s / 3, y + s / 5, s / 10, s / 10, white);
         break;
     }
-    case 10: {  // º¦Ğß
+    case 10: {  // å®³ç¾
         em_curve(hdc, cx - s / 5, cy - s / 10, eye + 1, s / 24, dark, s / 14, -1);
         em_curve(hdc, cx + s / 5, cy - s / 10, eye + 1, s / 24, dark, s / 14, -1);
         em_ellipse(hdc, x + s / 8, cy, s / 5, s / 8, RGB(255, 150, 168));
@@ -433,7 +407,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_curve(hdc, cx, cy + s / 7, mouth_w - s / 8, s / 20, dark, s / 16, 1);
         break;
     }
-    case 11: {  // À§
+    case 11: {  // å›°
         em_line(hdc, cx - s / 4, cy - s / 10, cx - s / 12, cy - s / 10, dark, s / 16);
         em_line(hdc, cx + s / 12, cy - s / 10, cx + s / 4, cy - s / 10, dark, s / 16);
         em_ellipse(hdc, cx - s / 12, cy + s / 8, s / 6, s / 8, dark);
@@ -442,7 +416,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_line(hdc, x + s / 2, y + s / 5, x + s * 5 / 8, y + s / 5, RGB(90, 110, 210), s / 18);
         break;
     }
-    case 12: {  // »ğ
+    case 12: {  // ç«
         POINT fl[7] = { { cx, y }, { x + s * 11 / 16, y + s / 3 }, { x + s * 13 / 16, y + s * 3 / 4 },
                         { cx + s / 16, y + s }, { x + s / 4, y + s * 7 / 10 }, { x + s / 4, y + s / 3 }, { cx - s / 8, y + s / 2 } };
         em_poly(hdc, fl, 7, d.deep);
@@ -450,7 +424,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_poly(hdc, in, 5, d.base);
         break;
     }
-    case 13: {  // ĞÇ
+    case 13: {  // æ˜Ÿ
         POINT st[10]; int k = 0;
         for (int i = 0; i < 10; i++) {
             double ang = -3.14159 / 2 + i * 3.14159 / 5;
@@ -460,7 +434,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_poly(hdc, st, 10, d.base);
         break;
     }
-    case 14: {  // ºìĞÄ
+    case 14: {  // çº¢å¿ƒ
         em_ellipse(hdc, x + s / 12, y + s / 6, s * 5 / 12, s * 5 / 12, d.base);
         em_ellipse(hdc, x + s * 5 / 12, y + s / 6, s * 5 / 12, s * 5 / 12, d.base);
         POINT ht[3] = { { x + s / 12, y + s * 7 / 16 }, { x + s * 11 / 12, y + s * 7 / 16 }, { cx, y + s * 11 / 12 } };
@@ -476,7 +450,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         SetTextAlign(hdc, TA_LEFT | TA_TOP); SelectObject(hdc, of); DeleteObject(f);
         break;
     }
-    case 16: {  // Èö»¨
+    case 16: {  // æ’’èŠ±
         COLORREF cs[6] = { RGB(255, 96, 120), RGB(120, 200, 255), RGB(255, 220, 90), RGB(140, 230, 140), RGB(200, 140, 255), RGB(255, 170, 90) };
         for (int i = 0; i < 6; i++) {
             int px = x + s / 8 + (i % 3) * s / 3 + (i / 3) * s / 8;
@@ -486,14 +460,14 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         }
         break;
     }
-    case 17: {  // ÏÂÓê
+    case 17: {  // ä¸‹é›¨
         em_ellipse(hdc, x + s / 8, y + s / 5, s * 3 / 4, s / 3, d.base);
         em_ellipse(hdc, x + s / 6, y + s / 8, s / 3, s / 3, d.base);
         em_ellipse(hdc, x + s / 2, y + s / 8, s / 3, s / 3, d.base);
         for (int i = 0; i < 3; i++) em_line(hdc, x + s / 4 + i * s / 4, y + s * 3 / 5, x + s / 4 + i * s / 4 - s / 16, y + s * 17 / 20, RGB(70, 140, 220), s / 20);
         break;
     }
-    case 18: {  // Ì«Ñô
+    case 18: {  // å¤ªé˜³
         for (int i = 0; i < 8; i++) {
             double ang = i * 3.14159 / 4;
             int x1 = cx + (int)(s / 3 * cos(ang)), y1 = cy + (int)(s / 3 * sin(ang));
@@ -503,12 +477,12 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_ellipse(hdc, cx - s / 4, cy - s / 4, s / 2, s / 2, d.base);
         break;
     }
-    case 19: {  // ÔÂÁÁ
+    case 19: {  // æœˆäº®
         em_ellipse(hdc, x, y, s, s, d.base);
         em_ellipse(hdc, x + s / 3, y - s / 8, s * 3 / 4, s, bg);
         break;
     }
-    case 20: {  // ¿§·È
+    case 20: {  // å’–å•¡
         em_rrect(hdc, x + s / 5, y + s / 4, s * 3 / 5, s / 2, s / 12, d.base);
         em_line(hdc, x + s * 4 / 5, y + s / 3, x + s * 15 / 16, y + s / 3, d.deep, s / 18);
         em_line(hdc, x + s * 4 / 5, y + s / 2, x + s * 15 / 16, y + s / 2, d.deep, s / 18);
@@ -516,7 +490,7 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
         em_curve(hdc, x + s * 3 / 5, y + s / 5, s / 6, s / 24, RGB(220, 220, 225), s / 20, -1);
         break;
     }
-    case 21: {  // Ã¨
+    case 21: {  // çŒ«
         POINT e1[3] = { { x + s / 6, y + s / 3 }, { x + s / 6, y + s / 16 }, { x + s / 2, y + s / 5 } };
         POINT e2[3] = { { x + s * 5 / 6, y + s / 3 }, { x + s * 5 / 6, y + s / 16 }, { x + s / 2, y + s / 5 } };
         em_poly(hdc, e1, 3, d.deep); em_poly(hdc, e2, 3, d.deep);
@@ -528,13 +502,13 @@ static void draw_emoji(HDC hdc, int x, int y, int s, int idx, COLORREF bg) {
                 em_line(hdc, cx + i * s / 6, cy + s / 6 + j * s / 14, cx + i * s / 2, cy + s / 10 + j * s / 12, dark, 1);
         break;
     }
-    case 22: {  // µãÔŞ
+    case 22: {  // ç‚¹èµ
         em_rrect(hdc, x + s / 5, y + s / 3, s / 2, s / 2, s / 10, d.base);
         em_rrect(hdc, x + s / 5, y + s / 8, s / 4, s / 3, s / 16, d.base);
         em_line(hdc, x + s / 5, y + s / 3, x + s * 7 / 10, y + s / 3, d.deep, s / 20);
         break;
     }
-    case 23: {  // ÓÄÁé
+    case 23: {  // å¹½çµ
         POINT gh[8] = { { x + s / 6, y + s * 13 / 16 }, { x + s / 6, y + s / 3 }, { x + s / 3, y + s / 8 },
                         { x + s * 2 / 3, y + s / 8 }, { x + s * 5 / 6, y + s / 3 }, { x + s * 5 / 6, y + s * 13 / 16 },
                         { cx, y + s * 11 / 16 }, { x + s / 3, y + s * 13 / 16 } };
@@ -552,7 +526,7 @@ static int emoji_index_of(const string& code) {
     for (int i = 0; i < g_emoji_count; i++) if (code == g_emoji_defs[i].code) return i;
     return -1;
 }
-// ´Ó pos ¿ªÊ¼µÄ :code: ¼ÇºÅ³¤¶È£»ÃüÖĞÔò»ØÌî±íÇéÏÂ±ê
+// ä» pos å¼€å§‹çš„ :code: è®°å·é•¿åº¦ï¼›å‘½ä¸­åˆ™å›å¡«è¡¨æƒ…ä¸‹æ ‡
 static int emoji_token_len(const string& s, size_t pos, int& idx) {
     if (pos >= s.size() || s[pos] != ':') return 0;
     size_t q = s.find(':', pos + 1);
@@ -568,7 +542,7 @@ static bool text_has_emoji(const string& s) {
     return false;
 }
 
-// ÅÅ²¼£¨º¬±íÇé£©²¢ÓÃµ±Ç°×ÖÌå»æÖÆ£¬·µ»ØÕ¼ÓÃ¸ß¶È£»draw=false Ö»²â¸ß
+// æ’å¸ƒï¼ˆå«è¡¨æƒ…ï¼‰å¹¶ç”¨å½“å‰å­—ä½“ç»˜åˆ¶ï¼Œè¿”å›å ç”¨é«˜åº¦ï¼›draw=false åªæµ‹é«˜
 static int rich_text_layout(HDC hdc, const string& text, int x, int y, int maxw, bool draw, COLORREF color) {
     if (text.empty()) return 0;
     TEXTMETRICA tm; GetTextMetricsA(hdc, &tm);
@@ -601,7 +575,7 @@ static int rich_text_layout(HDC hdc, const string& text, int x, int y, int maxw,
     return cy + line_h - y;
 }
 
-// ===== v8.9.3 ·şÎñ¶ËÁÄÌì¼ÇÂ¼£º×Ô»æÊÓÍ¼£¨Ö§³Ö²ÊÉ«±íÇé£¬È¡´úÔ­À´µÄ EDIT£© =====
+// ===== v8.9.3 æœåŠ¡ç«¯èŠå¤©è®°å½•ï¼šè‡ªç»˜è§†å›¾ï¼ˆæ”¯æŒå½©è‰²è¡¨æƒ…ï¼Œå–ä»£åŸæ¥çš„ EDITï¼‰ =====
 #define WM_SRV_LOG_REFRESH (WM_APP + 30)
 static const int SRV_LOG_PAD = 12;
 static vector<string> g_srv_logs;
@@ -754,7 +728,7 @@ bool send_all(SOCKET s, const char* data, int len) {
     return true;
 }
 
-static mutex g_send_mu;   // M1: Í¬Ò» socket µÄ·¢ËÍ±ØĞë´®ĞĞ£¬·ñÔò 4 ×Ö½ÚÍ·»áºÍÕıÎÄ½»´í
+static mutex g_send_mu;   // M1: åŒä¸€ socket çš„å‘é€å¿…é¡»ä¸²è¡Œï¼Œå¦åˆ™ 4 å­—èŠ‚å¤´ä¼šå’Œæ­£æ–‡äº¤é”™
 void send_msg(SOCKET s, const string& msg) {
     lock_guard<mutex> lk(g_send_mu);
     int len = msg.length();
@@ -997,7 +971,7 @@ string http_post_stream(const string& host, const string& path, const string& bo
     return full_result;
 }
 
-// ============ ÁªÍø¼ìË÷£ºÕæÊµ×¥È¡ + DeepSeek ¹éÄÉ ============
+// ============ è”ç½‘æ£€ç´¢ï¼šçœŸå®æŠ“å– + DeepSeek å½’çº³ ============
 string strip_tags(const string& s) {
     string r; bool inside = false;
     for (char c : s) {
@@ -1039,7 +1013,7 @@ string extract_tag(const string& xml, const string& tag) {
     return xml.substr(p, e - p);
 }
 
-// HTTPS GET£¨ÕæÊµÁªÍøÇëÇó£¬×î¶à 30 Ãë³¬Ê±£©
+// HTTPS GETï¼ˆçœŸå®è”ç½‘è¯·æ±‚ï¼Œæœ€å¤š 30 ç§’è¶…æ—¶ï¼‰
 string http_get_https(const string& host, const string& path) {
     string result;
     if (!_WinHttpOpen) return "";
@@ -1081,7 +1055,7 @@ string http_get_https(const string& host, const string& path) {
     return result;
 }
 
-// ²©²é Web Search£¨Ö÷ËÑË÷Ô´£©
+// åšæŸ¥ Web Searchï¼ˆä¸»æœç´¢æºï¼‰
 string fetch_bocha_snippets(const string& query_utf8, int& out_count) {
     out_count = 0;
     if (g_bocha_key.empty() || query_utf8.empty()) return "";
@@ -1116,7 +1090,7 @@ string fetch_bocha_snippets(const string& query_utf8, int& out_count) {
     out_count = idx;
     return out;
 }
-// ×¥È¡ Bing µÄ RSS ËÑË÷½á¹û£¬·µ»Ø UTF-8 Æ¬¶ÎÎÄ±¾
+// æŠ“å– Bing çš„ RSS æœç´¢ç»“æœï¼Œè¿”å› UTF-8 ç‰‡æ®µæ–‡æœ¬
 string fetch_search_snippets(const string& query_utf8, int& out_count) {
     out_count = 0;
     if (query_utf8.empty()) return "";
@@ -1139,27 +1113,27 @@ string fetch_search_snippets(const string& query_utf8, int& out_count) {
         if (title.empty() && desc.empty()) { pos = end + 7; continue; }
         idx++;
         out += to_string(idx) + ". " + title + " | " + desc + "\n";
-        if (!link.empty()) out += "   À´Ô´: " + link + "\n";
+        if (!link.empty()) out += "   æ¥æº: " + link + "\n";
         pos = end + 7;
     }
     out_count = idx;
     return out;
 }
 
-// ÓÃ DeepSeek ¹éÄÉÕæÊµÍøÒ³Æ¬¶Î
+// ç”¨ DeepSeek å½’çº³çœŸå®ç½‘é¡µç‰‡æ®µ
 string ai_summarize_search(const string& query_utf8, const string& snippets_utf8) {
-    string sys = "ÄãÊÇÁªÍøËÑË÷¹éÄÉÖúÊÖ¡£¸ù¾İ¸ø³öµÄÍøÒ³¼ìË÷Æ¬¶Î»Ø´ğÓÃ»§ÎÊÌâ£ºÏÈ¸øÖ±½Ó½áÂÛ£¬ÔÙÁĞ 2-4 Ìõ¹Ø¼üÊÂÊµ¡£"
-                 "Ö»Ê¹ÓÃÆ¬¶ÎÖĞÕæÊµ´æÔÚµÄĞÅÏ¢£¬¾ø¶Ô²»Òª±àÔì£»Æ¬¶Î²»×ãÊ±Ö±½ÓËµÃ÷ĞÅÏ¢²»×ã¡£"
-                 "Ê¹ÓÃ´¿ÎÄ±¾£¬²»Òª markdown¡¢²»Òª±íÇé·ûºÅ£¬200 ×ÖÒÔÄÚ¡£";
+    string sys = "ä½ æ˜¯è”ç½‘æœç´¢å½’çº³åŠ©æ‰‹ã€‚æ ¹æ®ç»™å‡ºçš„ç½‘é¡µæ£€ç´¢ç‰‡æ®µå›ç­”ç”¨æˆ·é—®é¢˜ï¼šå…ˆç»™ç›´æ¥ç»“è®ºï¼Œå†åˆ— 2-4 æ¡å…³é”®äº‹å®ã€‚"
+                 "åªä½¿ç”¨ç‰‡æ®µä¸­çœŸå®å­˜åœ¨çš„ä¿¡æ¯ï¼Œç»å¯¹ä¸è¦ç¼–é€ ï¼›ç‰‡æ®µä¸è¶³æ—¶ç›´æ¥è¯´æ˜ä¿¡æ¯ä¸è¶³ã€‚"
+                 "ä½¿ç”¨çº¯æ–‡æœ¬ï¼Œä¸è¦ markdownã€ä¸è¦è¡¨æƒ…ç¬¦å·ï¼Œ200 å­—ä»¥å†…ã€‚";
     string body = "{";
     body += "\"model\":\"" + g_ai_model + "\",";
     body += "\"messages\":[{\"role\":\"system\",\"content\":\"" + json_escape(sys) + "\"},";
-    body += "{\"role\":\"user\",\"content\":\"" + json_escape("ÓÃ»§ÎÊÌâ£º" + query_utf8 + "\n\nÍøÒ³¼ìË÷Æ¬¶Î£º\n" + snippets_utf8) + "\"}],";
+    body += "{\"role\":\"user\",\"content\":\"" + json_escape("ç”¨æˆ·é—®é¢˜ï¼š" + query_utf8 + "\n\nç½‘é¡µæ£€ç´¢ç‰‡æ®µï¼š\n" + snippets_utf8) + "\"}],";
     body += "\"max_tokens\":600,\"temperature\":0.2}";
     string resp = http_post("api.deepseek.com", "/chat/completions", body, "application/json", "Bearer " + g_ai_api_key);
     return trim_str(json_get_string(resp, "content"));
 }
-// ============ ¹¤¾ßÊµÏÖ ============
+// ============ å·¥å…·å®ç° ============
 string tool_get_time() {
     time_t n = time(0); char b[64];
     strftime(b, sizeof(b), "%Y-%m-%d %H:%M:%S", localtime(&n));
@@ -1212,23 +1186,23 @@ string tool_calculate(const string& expr) {
 }
 
 string tool_web_search(const string& query) {
-    if (query.empty()) return "ËÑË÷¹Ø¼ü´ÊÎª¿Õ";
+    if (query.empty()) return "æœç´¢å…³é”®è¯ä¸ºç©º";
     int cnt = 0;
     string snippets = fetch_bocha_snippets(query, cnt);
-    string source = "²©²é";
+    string source = "åšæŸ¥";
     if (cnt == 0) {
         snippets = fetch_search_snippets(query, cnt);
-        source = "±ØÓ¦";
+        source = "å¿…åº”";
     }
     if (cnt == 0) {
-        return utf8_to_gbk("ÊµÊ±¼ìË÷Ê§°Ü£ºÃ»ÓĞÈ¡µ½ÈÎºÎÍøÒ³½á¹û£¨¿ÉÄÜÍøÂçÊÜÏŞ»òËÑË÷Ô´²»¿É´ï£©¡£"
-                           "ÇëÔÚ»Ø´ğÀïÃ÷È·ËµÃ÷¡°Î´ÄÜÁªÍøºËÊµ£¬ÒÔÏÂÎªÄ£ĞÍÒÑÓĞÖªÊ¶¡±£¬²»Òª±àÔì×îĞÂÊı¾İ¡£");
+        return utf8_to_gbk("å®æ—¶æ£€ç´¢å¤±è´¥ï¼šæ²¡æœ‰å–åˆ°ä»»ä½•ç½‘é¡µç»“æœï¼ˆå¯èƒ½ç½‘ç»œå—é™æˆ–æœç´¢æºä¸å¯è¾¾ï¼‰ã€‚"
+                           "è¯·åœ¨å›ç­”é‡Œæ˜ç¡®è¯´æ˜â€œæœªèƒ½è”ç½‘æ ¸å®ï¼Œä»¥ä¸‹ä¸ºæ¨¡å‹å·²æœ‰çŸ¥è¯†â€ï¼Œä¸è¦ç¼–é€ æœ€æ–°æ•°æ®ã€‚");
     }
     string ans = ai_summarize_search(query, snippets);
     if (ans.empty()) {
-        return utf8_to_gbk("ÒÑÁªÍø×¥È¡µ½ " + to_string(cnt) + " ÌõÍøÒ³½á¹û£¬µ«ÕªÒªÉú³ÉÊ§°Ü£¬ÒÔÏÂÊÇÔ­Ê¼Æ¬¶Î£º\n" + snippets);
+        return utf8_to_gbk("å·²è”ç½‘æŠ“å–åˆ° " + to_string(cnt) + " æ¡ç½‘é¡µç»“æœï¼Œä½†æ‘˜è¦ç”Ÿæˆå¤±è´¥ï¼Œä»¥ä¸‹æ˜¯åŸå§‹ç‰‡æ®µï¼š\n" + snippets);
     }
-    return utf8_to_gbk("¡¾ÁªÍø¼ìË÷£º" + source + " ÕæÊµ×¥È¡ " + to_string(cnt) + " ÌõÍøÒ³½á¹û¡¿\n" + ans);
+    return utf8_to_gbk("ã€è”ç½‘æ£€ç´¢ï¼š" + source + " çœŸå®æŠ“å– " + to_string(cnt) + " æ¡ç½‘é¡µç»“æœã€‘\n" + ans);
 }
 
 struct ToolDef { string name, description, params_schema; };
@@ -1261,7 +1235,7 @@ string execute_tool(const string& name, const string& args_json, SOCKET requeste
     else if (name == "calculate") result = tool_calculate(json_get_string(args_json, "expression"));
     else if (name == "web_search") result = tool_web_search(json_get_string(args_json, "query"));
     else result = "Unknown tool";
-    send_msg(requester, "[AI_TOOL_END]" + name + "|Íê³É ¡¤ ·µ»Ø " + to_string(result.length()) + " ×Ö½Ú");
+    send_msg(requester, "[AI_TOOL_END]" + name + "|å®Œæˆ Â· è¿”å› " + to_string(result.length()) + " å­—èŠ‚");
     return result;
 }
 
@@ -1354,7 +1328,7 @@ string ask_ai_with_context(const string& question, const string& nick, SOCKET re
     return utf8_to_gbk(full);
 }
 
-// ============ ¹ã²¥Óë·¿¼ä ============
+// ============ å¹¿æ’­ä¸æˆ¿é—´ ============
 void broadcast_room(const string& msg, const string& room, SOCKET except = INVALID_SOCKET) {
     vector<SOCKET> targets;
     { lock_guard<mutex> lock(clients_mutex); for (SOCKET c : clients) { auto it = users.find(c); if (it != users.end() && c != except && it->second.room == room) targets.push_back(c); } }
@@ -1384,7 +1358,7 @@ void broadcast_user_list() {
 
 void broadcast_room_list() {
     string rl = "[ROOMS]";
-    for (auto& r : rooms_map) { rl += r.first; if (r.second.is_private) rl += "[Ë½ÃÜ]"; rl += ","; }
+    for (auto& r : rooms_map) { rl += r.first; if (r.second.is_private) rl += "[ç§å¯†]"; rl += ","; }
     broadcast_all(rl);
 }
 
@@ -1398,8 +1372,8 @@ void kick_user(const string& t) {
         }
     }
     if (found) {
-        send_msg(victim, "[ÏµÍ³] Äã±»Ìß³ö"); Sleep(100); closesocket(victim);
-        broadcast_room("[ÏµÍ³] " + t + " ±»Ìß³ö", room); add_log("Ìß³ö: " + t, RGB(200, 50, 50));
+        send_msg(victim, "[ç³»ç»Ÿ] ä½ è¢«è¸¢å‡º"); Sleep(100); closesocket(victim);
+        broadcast_room("[ç³»ç»Ÿ] " + t + " è¢«è¸¢å‡º", room); add_log("è¸¢å‡º: " + t, RGB(200, 50, 50));
         PostMessageA(g_hwnd, WM_COMMAND, 1008, 0); broadcast_user_list();
     }
 }
@@ -1411,8 +1385,8 @@ void mute_user(const string& t, bool mute) {
         for (SOCKET c : clients) { auto it = users.find(c); if (it != users.end() && it->second.nickname == t) { it->second.muted = mute; target = c; found = true; break; } }
     }
     if (found) {
-        send_msg(target, mute ? "[ÏµÍ³] Äã±»½ûÑÔ" : "[ÏµÍ³] ½â³ı½ûÑÔ");
-        add_log(mute ? "½ûÑÔ: " : "½â½û: " + t, mute ? RGB(200, 150, 0) : RGB(0, 150, 0));
+        send_msg(target, mute ? "[ç³»ç»Ÿ] ä½ è¢«ç¦è¨€" : "[ç³»ç»Ÿ] è§£é™¤ç¦è¨€");
+        add_log(mute ? "ç¦è¨€: " : "è§£ç¦: " + t, mute ? RGB(200, 150, 0) : RGB(0, 150, 0));
         PostMessageA(g_hwnd, WM_COMMAND, 1008, 0); broadcast_user_list();
     }
 }
@@ -1421,13 +1395,13 @@ void ban_ip(const string& ip, bool ban) {
     if (ip.empty()) return;
     lock_guard<mutex> lock(g_banned_mutex);
     if (ban) g_banned_ips.insert(ip); else g_banned_ips.erase(ip);
-    add_log(ban ? "·â½û IP: " : "½â·â IP: " + ip, ban ? RGB(200, 50, 50) : RGB(0, 150, 0));
+    add_log(ban ? "å°ç¦ IP: " : "è§£å° IP: " + ip, ban ? RGB(200, 50, 50) : RGB(0, 150, 0));
 }
 
 void reminder_thread_func() { while (server_running) Sleep(5000); }
 void upload_cleanup_thread() { while (server_running) { Sleep(60000); time_t now = time(0); lock_guard<mutex> lock(g_uploads_mutex); auto it = g_uploads.begin(); while (it != g_uploads.end()) { if (now - it->second.last_active > 600) it = g_uploads.erase(it); else ++it; } } }
 
-// v8.9.2: 90 ÃëÃ»ÓĞÈÎºÎÊı¾İ£¨º¬ PING£©¾Í¶Ï¿ª£¬±ÜÃâÔÚÏßÁĞ±íÁôÓÄÁéÓÃ»§
+// v8.9.2: 90 ç§’æ²¡æœ‰ä»»ä½•æ•°æ®ï¼ˆå« PINGï¼‰å°±æ–­å¼€ï¼Œé¿å…åœ¨çº¿åˆ—è¡¨ç•™å¹½çµç”¨æˆ·
 void presence_cleanup_thread() {
     while (server_running) {
         Sleep(30000);
@@ -1444,7 +1418,7 @@ void presence_cleanup_thread() {
               users.erase(s);
               clients.erase(remove(clients.begin(), clients.end(), s), clients.end()); }
             closesocket(s);
-            add_log("ĞÄÌø³¬Ê±£¬ÒÑ¶Ï¿ª: " + dead[i].second, RGB(200, 130, 0));
+            add_log("å¿ƒè·³è¶…æ—¶ï¼Œå·²æ–­å¼€: " + dead[i].second, RGB(200, 130, 0));
         }
         broadcast_user_list();
         if (g_hwnd) PostMessageA(g_hwnd, WM_COMMAND, 1008, 0);
@@ -1453,25 +1427,21 @@ void presence_cleanup_thread() {
 void msg_cleanup_thread() { while (server_running) { Sleep(30000); time_t now = time(0); lock_guard<mutex> lock(g_msg_mutex); auto it = g_msg_records.begin(); while (it != g_msg_records.end()) { if (now - it->second.send_time > 300) it = g_msg_records.erase(it); else ++it; } } }
 
 void udp_scan_thread() {
-    WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);
     SOCKET udp = socket(AF_INET, SOCK_DGRAM, 0);
-    if (udp == INVALID_SOCKET) { add_log("UDP ·¢ÏÖÆô¶¯Ê§°Ü£ºsocket ´´½¨Ê§°Ü", RGB(200, 50, 50)); return; }
+    if (udp == INVALID_SOCKET) return;
     sockaddr_in addr = {0}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons(PORT);
     int udp_port = 0;
     for (int p = PORT; p < PORT + 10; p++) {
         addr.sin_port = htons((unsigned short)p);
         if (bind(udp, (sockaddr*)&addr, sizeof(addr)) != SOCKET_ERROR) { udp_port = p; break; }
     }
-    if (!udp_port) { add_log("UDP ·¢ÏÖ¶Ë¿Ú 8888-8897 È«²¿±»Õ¼ÓÃ£¬¾ÖÓòÍø×Ô¶¯·¢ÏÖ²»¿ÉÓÃ£¨¿Í»§¶Ë¿ÉÊÖ¶¯Ìî IP£©", RGB(200, 50, 50)); closesocket(udp); return; }
-    if (udp_port != PORT) add_log("UDP ·¢ÏÖ¶Ë¿Ú " + to_string(PORT) + " ±»Õ¼ÓÃ£¬ÒÑ¸ÄÓÃ " + to_string(udp_port), RGB(200, 130, 0));
-    add_log("UDP ·¢ÏÖÒÑ¼àÌı¶Ë¿Ú " + to_string(udp_port), RGB(0, 150, 80));
-    char buf[128]; sockaddr_in client;
-    while (true) {
-        int len = sizeof(client); buf[0] = 0;
-        int r = recvfrom(udp, buf, 127, 0, (sockaddr*)&client, &len);
-        if (r > 0) buf[(r < 127) ? r : 127] = 0;
+    if (!udp_port) { add_log("UDP å‘ç°ç«¯å£ 8888-8897 å…¨éƒ¨è¢«å ç”¨ï¼Œå±€åŸŸç½‘è‡ªåŠ¨å‘ç°ä¸å¯ç”¨ï¼ˆå®¢æˆ·ç«¯å¯æ‰‹åŠ¨å¡« IPï¼‰", RGB(200, 50, 50)); closesocket(udp); return; }
+    if (udp_port != PORT) add_log("UDP å‘ç°ç«¯å£ " + to_string(PORT) + " è¢«å ç”¨ï¼Œå·²æ”¹ç”¨ " + to_string(udp_port), RGB(200, 130, 0));
+    char buf[64]; sockaddr_in client; int len = sizeof(client);
+    while (server_running) {
+        int r = recvfrom(udp, buf, 64, 0, (sockaddr*)&client, &len);
         if (r > 0 && strstr(buf, "LAN_CHAT_DISCOVER")) {
-            string reply = "LAN_CHAT_SERVER_V1|" + to_string(g_port) + "|" + (password_enabled ? "1" : "0") + "|" + g_server_tag;
+            string reply = "LAN_CHAT_SERVER_V1|" + to_string(g_port);
             sendto(udp, reply.c_str(), (int)reply.length(), 0, (sockaddr*)&client, len);
             continue;
         }
@@ -1479,11 +1449,11 @@ void udp_scan_thread() {
     closesocket(udp);
 }
 
-// ¡ï ²¹ÉÏÈ±Ê§µÄº¯Êı
+// â˜… è¡¥ä¸Šç¼ºå¤±çš„å‡½æ•°
 void add_group_message(const string& sender, const string& content, bool is_self, bool is_system, bool is_file, COLORREF sys_color, const string& msg_id) {
-    // ·şÎñ¶ËÖ»ĞèÒªÔÚÈÕÖ¾ÖĞ´òÓ¡ÏûÏ¢ÄÚÈİ¼´¿É£¬²»ĞèÒªäÖÈ¾³ÉÆøÅİ
+    // æœåŠ¡ç«¯åªéœ€è¦åœ¨æ—¥å¿—ä¸­æ‰“å°æ¶ˆæ¯å†…å®¹å³å¯ï¼Œä¸éœ€è¦æ¸²æŸ“æˆæ°”æ³¡
     if (is_system) {
-        add_log("[ÏµÍ³] " + content, sys_color);
+        add_log("[ç³»ç»Ÿ] " + content, sys_color);
     } else {
         add_log("[" + sender + "] " + content, RGB(0, 0, 0));
     }
@@ -1493,8 +1463,8 @@ void add_group_message(const string& sender, const string& content, bool is_self
 // Everything lives in this .cpp on purpose: no extra translation unit.
 // Reuses the dynamic WinHTTP pointers loaded by load_winhttp_srv().
 // Config file: server_config.ini next to the exe.
-//   supabase_url_1 = https://***REMOVED-SUPABASE-REF***.pages.dev/api/supabase/chat
-//   supabase_url_2 = https://***REMOVED-SUPABASE-HOST***.supabase.co
+//   supabase_url_1 = https://your-proxy.example.com/api/supabase/chat
+//   supabase_url_2 = https://your-project-ref.supabase.co
 //   supabase_apikey = sb_publishable_...
 //   supabase_client_token = <x-client token>
 // Remember: the client machine cannot reach *.supabase.co, so url_1 (proxy) matters.
@@ -1905,7 +1875,7 @@ static string sb_hist_lines(const string& js) {
     return out;
 }
 // ==================== end Supabase bridge ====================
-// ==================== v8.9.2 ÅäÖÃ³Ö¾Ã»¯£¨server_config.ini£© ====================
+// ==================== v8.9.2 é…ç½®æŒä¹…åŒ–ï¼ˆserver_config.iniï¼‰ ====================
 static string cfg_path() { return "server_config.ini"; }
 
 static string cfg_read(const string& key) {
@@ -1951,7 +1921,7 @@ static void cfg_write(const string& key, const string& val) {
 static string rooms_to_str() {
     string s;
     for (map<string, RoomInfo>::iterator it = rooms_map.begin(); it != rooms_map.end(); ++it) {
-        if (it->first == "´óÌü") continue;
+        if (it->first == "å¤§å…") continue;
         if (!s.empty()) s += "|";
         s += it->second.name + ":" + (it->second.is_private ? "1" : "0") + ":" + it->second.password;
     }
@@ -1992,40 +1962,13 @@ void handle_client(SOCKET s) {
     getpeername(s, (sockaddr*)&client_addr, &addr_len);
     string client_ip = inet_ntoa(client_addr.sin_addr);
     
-    { lock_guard<mutex> lock(g_banned_mutex); if (g_banned_ips.find(client_ip) != g_banned_ips.end()) { send_msg(s, "[BANNED]ÄãµÄIPÒÑ±»·şÎñÆ÷·â½û"); Sleep(100); closesocket(s); return; } }
+    { lock_guard<mutex> lock(g_banned_mutex); if (g_banned_ips.find(client_ip) != g_banned_ips.end()) { send_msg(s, "[BANNED]ä½ çš„IPå·²è¢«æœåŠ¡å™¨å°ç¦"); Sleep(100); closesocket(s); return; } }
     send_msg(s, "[WELCOME]");
     string info = recv_msg(s);
     if (info.empty()) { closesocket(s); return; }
     
     string nick, password, sb_tok, sb_uid;
     bool acc_mode = false, reg_mode = false;
-
-    if (info.find("[SET_GET]") == 0 || info.find("[SET_PUT]") == 0) {
-        bool put = (info.find("[SET_PUT]") == 0);
-        string rest = info.substr(9);
-        size_t b1 = rest.find('|');
-        if (b1 == string::npos) { send_msg(s, "[SET_FAIL]²ÎÊı²»ÍêÕû"); closesocket(s); return; }
-        string rn = rest.substr(0, b1);
-        string tail = rest.substr(b1 + 1);
-        string rp, payload;
-        size_t b2 = tail.find('|');
-        if (put) {
-            if (b2 == string::npos) { send_msg(s, "[SET_FAIL]²ÎÊı²»ÍêÕû"); closesocket(s); return; }
-            rp = tail.substr(0, b2); payload = tail.substr(b2 + 1);
-        } else rp = tail;
-        bool ok = false;
-        { lock_guard<mutex> lk(g_acc_mutex); auto it = g_accounts.find(rn); if (it != g_accounts.end() && it->second == rp) ok = true; }
-        if (!ok) { send_msg(s, "[SET_FAIL]êÇ³Æ»òÃÜÂë²»¶Ô"); closesocket(s); return; }
-        if (put) {
-            { lock_guard<mutex> lk(g_set_mutex); g_acc_settings[rn] = payload; acc_settings_save(); }
-            send_msg(s, "[SET_OK]");
-        } else {
-            string v;
-            { lock_guard<mutex> lk(g_set_mutex); auto it = g_acc_settings.find(rn); if (it != g_acc_settings.end()) v = it->second; }
-            send_msg(s, "[SET_DATA]" + v);
-        }
-        closesocket(s); return;
-    }
 
     if (info.find("[ACC_REG]") == 0 || info.find("[ACC_LOGIN]") == 0) {
         reg_mode = (info.find("[ACC_REG]") == 0);
@@ -2063,29 +2006,29 @@ void handle_client(SOCKET s) {
         if (p1 != string::npos) { size_t p2 = info.find("|", p1 + 1); if (p2 != string::npos) { nick = info.substr(p1 + 1, p2 - p1 - 1); password = info.substr(p2 + 1); } else nick = info.substr(p1 + 1); } else nick = info;
     }
     
-    if (nick.empty()) { send_msg(s, "[AUTH_FAIL]êÇ³Æ²»ÄÜÎª¿Õ"); closesocket(s); return; }
-    if (sb_tok.empty() && password_enabled && password != server_password) { send_msg(s, "[AUTH_FAIL]·şÎñÆ÷ÃÜÂë´íÎó"); closesocket(s); return; }
+    if (nick.empty()) { send_msg(s, "[AUTH_FAIL]æ˜µç§°ä¸èƒ½ä¸ºç©º"); closesocket(s); return; }
+    if (sb_tok.empty() && password_enabled && password != server_password) { send_msg(s, "[AUTH_FAIL]æœåŠ¡å™¨å¯†ç é”™è¯¯"); closesocket(s); return; }
 
-    // ÕËºÅ×¢²á / µÇÂ¼£¨±¾µØÕËºÅ£¬²»ĞèÒªÓÊÏä£©
+    // è´¦å·æ³¨å†Œ / ç™»å½•ï¼ˆæœ¬åœ°è´¦å·ï¼Œä¸éœ€è¦é‚®ç®±ï¼‰
     if (acc_mode) {
         bool exists = false; string stored;
         { lock_guard<mutex> lock(g_acc_mutex); auto it = g_accounts.find(nick); if (it != g_accounts.end()) { exists = true; stored = it->second; } }
         if (reg_mode) {
-            if (exists) { send_msg(s, "[AUTH_FAIL]Õâ¸öêÇ³ÆÒÑ¾­×¢²á¹ıÁË£¬Ö±½ÓµÇÂ¼¾ÍĞĞ"); closesocket(s); return; }
-            if (nick.length() < 2 || nick.length() > 20) { send_msg(s, "[AUTH_FAIL]êÇ³ÆĞèÒª 2 - 20 ¸ö×Ö"); closesocket(s); return; }
-            if (password.length() < 3) { send_msg(s, "[AUTH_FAIL]ÃÜÂëÖÁÉÙ 3 Î»"); closesocket(s); return; }
+            if (exists) { send_msg(s, "[AUTH_FAIL]è¿™ä¸ªæ˜µç§°å·²ç»æ³¨å†Œè¿‡äº†ï¼Œç›´æ¥ç™»å½•å°±è¡Œ"); closesocket(s); return; }
+            if (nick.length() < 2 || nick.length() > 20) { send_msg(s, "[AUTH_FAIL]æ˜µç§°éœ€è¦ 2 - 20 ä¸ªå­—"); closesocket(s); return; }
+            if (password.length() < 3) { send_msg(s, "[AUTH_FAIL]å¯†ç è‡³å°‘ 3 ä½"); closesocket(s); return; }
             { lock_guard<mutex> lock(g_acc_mutex); g_accounts[nick] = password; accounts_save(); }
-            add_log("ĞÂÕËºÅ×¢²á: " + nick, RGB(0, 150, 0));
+            add_log("æ–°è´¦å·æ³¨å†Œ: " + nick, RGB(0, 150, 0));
         } else {
-            if (!exists || stored != password) { send_msg(s, "[AUTH_FAIL]êÇ³Æ»òÃÜÂë²»¶Ô"); closesocket(s); return; }
+            if (!exists || stored != password) { send_msg(s, "[AUTH_FAIL]æ˜µç§°æˆ–å¯†ç ä¸å¯¹"); closesocket(s); return; }
         }
     } else {
         bool exists = false; string stored;
         { lock_guard<mutex> lock(g_acc_mutex); auto it = g_accounts.find(nick); if (it != g_accounts.end()) { exists = true; stored = it->second; } }
-        if (exists && stored != password) { send_msg(s, "[AUTH_FAIL]Õâ¸öêÇ³ÆÒÑ×¢²á£¬ÇëÓÃ×¢²áÃÜÂëµÇÂ¼"); closesocket(s); return; }
+        if (exists && stored != password) { send_msg(s, "[AUTH_FAIL]è¿™ä¸ªæ˜µç§°å·²æ³¨å†Œï¼Œè¯·ç”¨æ³¨å†Œå¯†ç ç™»å½•"); closesocket(s); return; }
     }
     if (acc_mode) {
-        // Ö÷½çÃæµÄµÇÂ¼ / ×¢²áÖ»Ğ£ÑéÕËºÅ£¬²»Õ¼ÓÃêÇ³Æ£¬ËæºóÓÉ¿Í»§¶ËÕıÊ½½øÈë
+        // ä¸»ç•Œé¢çš„ç™»å½• / æ³¨å†Œåªæ ¡éªŒè´¦å·ï¼Œä¸å ç”¨æ˜µç§°ï¼Œéšåç”±å®¢æˆ·ç«¯æ­£å¼è¿›å…¥
         send_msg(s, "[AUTH_OK]" + nick);
         Sleep(60);
         closesocket(s);
@@ -2098,28 +2041,28 @@ void handle_client(SOCKET s) {
             if (it != users.end() && it->second.nickname == nick) {
                 bool takeover = false;
                 { lock_guard<mutex> lk(g_pending_mutex); takeover = (g_pending_return.find(nick) != g_pending_return.end()); }
-                if (takeover) { closesocket(c); continue; }   // ¸üĞÂÖØÁ¬£ºÆşµô¾ÉÁ¬½ÓÈÃĞÂÁ¬½Ó½Ó¹Ü
-                send_msg(s, "[AUTH_FAIL]¸ÃêÇ³ÆÒÑÔÚÏß"); closesocket(s); return;
+                if (takeover) { closesocket(c); continue; }   // æ›´æ–°é‡è¿ï¼šææ‰æ—§è¿æ¥è®©æ–°è¿æ¥æ¥ç®¡
+                send_msg(s, "[AUTH_FAIL]è¯¥æ˜µç§°å·²åœ¨çº¿"); closesocket(s); return;
             }
         }
     }
     
     if (!sb_tok.empty()) sb_bind_account(nick, sb_uid, sb_tok);
     send_msg(s, "[AUTH_OK]" + nick);
-    { lock_guard<mutex> lock(clients_mutex); clients.push_back(s); users[s] = {nick, "´óÌü", client_ip, false, time(0), time(0), 0, 0}; add_log("ÓÃ»§µÇÂ¼: " + nick + " (" + client_ip + ")", RGB(0, 150, 0)); }
+    { lock_guard<mutex> lock(clients_mutex); clients.push_back(s); users[s] = {nick, "å¤§å…", client_ip, false, time(0), time(0), 0, 0}; add_log("ç”¨æˆ·ç™»å½•: " + nick + " (" + client_ip + ")", RGB(0, 150, 0)); }
     {
         bool back = false; string oldroom;
         { lock_guard<mutex> lock(g_pending_mutex); auto it = g_pending_return.find(nick);
           if (it != g_pending_return.end()) { if (time(0) - it->second.when < 300) { back = true; oldroom = it->second.room; } g_pending_return.erase(it); } }
         if (back) {
-            if (!oldroom.empty() && oldroom != "´óÌü") { lock_guard<mutex> lock(clients_mutex); users[s].room = oldroom; }
-            send_msg(s, "[ÏµÍ³] ¸üĞÂÍê³É£¬ÒÑ»Ö¸´µ½ÉÏ´ÎµÄ·¿¼ä");
-            broadcast_all("[ÏµÍ³] " + nick + " ¸üĞÂÍê³É£¬ÒÑ»ØÀ´");
+            if (!oldroom.empty() && oldroom != "å¤§å…") { lock_guard<mutex> lock(clients_mutex); users[s].room = oldroom; }
+            send_msg(s, "[ç³»ç»Ÿ] æ›´æ–°å®Œæˆï¼Œå·²æ¢å¤åˆ°ä¸Šæ¬¡çš„æˆ¿é—´");
+            broadcast_all("[ç³»ç»Ÿ] " + nick + " æ›´æ–°å®Œæˆï¼Œå·²å›æ¥");
         }
     }
     broadcast_room_list(); broadcast_user_list();
-    send_msg(s, "[ÏµÍ³] »¶Ó­ " + nick + "£¡");
-    broadcast_room("[ÏµÍ³] " + nick + " ¼ÓÈë´óÌü", "´óÌü", s);
+    send_msg(s, "[ç³»ç»Ÿ] æ¬¢è¿ " + nick + "ï¼");
+    broadcast_room("[ç³»ç»Ÿ] " + nick + " åŠ å…¥å¤§å…", "å¤§å…", s);
     PostMessageA(g_hwnd, WM_COMMAND, 1008, 0);
     
     while (server_running) {
@@ -2130,7 +2073,7 @@ void handle_client(SOCKET s) {
         if (msg == "[PING]") { { lock_guard<mutex> lock(clients_mutex); auto pit = users.find(s); if (pit != users.end()) pit->second.last_active = time(0); } send_msg(s, "[PONG]"); continue; }
         if (msg == "[PONG]") continue;
 
-        // ¿Í»§¶ËÉÏ±¨×Ô¼ºµÄ UDP ÕÙ»Ø¶Ë¿Ú
+        // å®¢æˆ·ç«¯ä¸ŠæŠ¥è‡ªå·±çš„ UDP å¬å›ç«¯å£
         if (msg.find("[UDP]") == 0) {
             int up = atoi(msg.substr(5).c_str());
             lock_guard<mutex> lock(clients_mutex);
@@ -2138,12 +2081,12 @@ void handle_client(SOCKET s) {
             if (it != users.end()) it->second.udp_port = up;
             continue;
         }
-        // ¿Í»§¶Ë¸æÖª£ºÎÒÒªÖØÆô¸üĞÂÁË
+        // å®¢æˆ·ç«¯å‘ŠçŸ¥ï¼šæˆ‘è¦é‡å¯æ›´æ–°äº†
         if (msg.find("[UPDATE_RESTART]") == 0) {
             string rm;
             { lock_guard<mutex> lock(clients_mutex); auto it = users.find(s); if (it != users.end()) rm = it->second.room; }
             { lock_guard<mutex> lock(g_pending_mutex); g_pending_return[nick] = {rm, time(0)}; }
-            broadcast_all("[ÏµÍ³] " + nick + " ÕıÔÚ¸üĞÂ¿Í»§¶Ë£¬ÂíÉÏ×Ô¶¯»ØÀ´");
+            broadcast_all("[ç³»ç»Ÿ] " + nick + " æ­£åœ¨æ›´æ–°å®¢æˆ·ç«¯ï¼Œé©¬ä¸Šè‡ªåŠ¨å›æ¥");
             continue;
         }
 
@@ -2175,7 +2118,7 @@ void handle_client(SOCKET s) {
             string hroom = (sep == string::npos) ? rest : rest.substr(0, sep);
             string beforeId = (sep == string::npos) ? "" : rest.substr(sep + 1);
             string tok = sb_token_of(nick);
-            string data = sb_history(hroom.empty() ? "´óÌü" : hroom, beforeId, tok);
+            string data = sb_history(hroom.empty() ? "å¤§å…" : hroom, beforeId, tok);
             send_msg(s, "[HIST_DATA]" + utf8_to_gbk(sb_hist_lines(data)));
             continue;
         }
@@ -2185,14 +2128,14 @@ void handle_client(SOCKET s) {
             string question = msg.substr(8); string nick_copy = nick; SOCKET s_copy = s;
             thread([s_copy, question, nick_copy]() { ask_ai_with_context(question, nick_copy, s_copy); }).detach(); continue;
         }
-        if (msg == "[AI_CLEAR]") { lock_guard<mutex> lock(g_ai_ctx_mutex); g_ai_contexts[nick].history.clear(); send_msg(s, "[AI_RESP][¶Ô»°ÒÑÇå¿Õ]"); continue; }
+        if (msg == "[AI_CLEAR]") { lock_guard<mutex> lock(g_ai_ctx_mutex); g_ai_contexts[nick].history.clear(); send_msg(s, "[AI_RESP][å¯¹è¯å·²æ¸…ç©º]"); continue; }
         
         if (msg.find("[RECALL]") == 0) {
             string msg_id = msg.substr(8); lock_guard<mutex> lock(g_msg_mutex); auto it = g_msg_records.find(msg_id);
             if (it != g_msg_records.end()) {
-                if (it->second.sender == s) { broadcast_room("[RECALLED]" + msg_id, it->second.room); broadcast_room("[ÏµÍ³] " + nick + " ³·»ØÁËÒ»ÌõÏûÏ¢", it->second.room); g_msg_records.erase(it); }
-                else send_msg(s, "[ÏµÍ³] ²»ÄÜ³·»Ø±ğÈËµÄÏûÏ¢");
-            } else send_msg(s, "[ÏµÍ³] ÏûÏ¢²»´æÔÚ»òÒÑ¹ıÆÚ");
+                if (it->second.sender == s) { broadcast_room("[RECALLED]" + msg_id, it->second.room); broadcast_room("[ç³»ç»Ÿ] " + nick + " æ’¤å›äº†ä¸€æ¡æ¶ˆæ¯", it->second.room); g_msg_records.erase(it); }
+                else send_msg(s, "[ç³»ç»Ÿ] ä¸èƒ½æ’¤å›åˆ«äººçš„æ¶ˆæ¯");
+            } else send_msg(s, "[ç³»ç»Ÿ] æ¶ˆæ¯ä¸å­˜åœ¨æˆ–å·²è¿‡æœŸ");
             continue;
         }
         
@@ -2201,12 +2144,12 @@ void handle_client(SOCKET s) {
             if (p != string::npos) { room = msg.substr(10, p - 10); pwd = msg.substr(p + 1); } else room = msg.substr(10);
             auto rit = rooms_map.find(room);
             if (rit != rooms_map.end()) {
-                if (rit->second.is_private && rit->second.password != pwd) { send_msg(s, "[JOIN_FAIL]ÃÜÂë´íÎó"); continue; }
+                if (rit->second.is_private && rit->second.password != pwd) { send_msg(s, "[JOIN_FAIL]å¯†ç é”™è¯¯"); continue; }
                 string old;
                 { lock_guard<mutex> lock(clients_mutex); auto it = users.find(s); if (it == users.end()) break; old = it->second.room; it->second.room = room; }
-                broadcast_room("[ÏµÍ³] " + nick + " Àë¿ª", old); broadcast_room("[ÏµÍ³] " + nick + " ¼ÓÈë", room); send_msg(s, "[SYSTEM] ÒÑÇĞ»»: " + room);
+                broadcast_room("[ç³»ç»Ÿ] " + nick + " ç¦»å¼€", old); broadcast_room("[ç³»ç»Ÿ] " + nick + " åŠ å…¥", room); send_msg(s, "[SYSTEM] å·²åˆ‡æ¢: " + room);
                 PostMessageA(g_hwnd, WM_COMMAND, 1008, 0); broadcast_user_list();
-            } else send_msg(s, "[JOIN_FAIL]·¿¼ä²»´æÔÚ");
+            } else send_msg(s, "[JOIN_FAIL]æˆ¿é—´ä¸å­˜åœ¨");
             continue;
         }
         
@@ -2215,7 +2158,7 @@ void handle_client(SOCKET s) {
             if (p1 != string::npos && p2 != string::npos) {
                 string file_id = rest.substr(0, p1); string filename = rest.substr(p1 + 1, p2 - p1 - 1); long long total = _atoi64(rest.substr(p2 + 1).c_str());
                 lock_guard<mutex> lock(g_uploads_mutex); UploadSession sess;
-                sess.file_id = file_id; sess.filename = filename; sess.total_size = total; sess.received = 0; sess.next_pct = 5; sess.room = "´óÌü"; { lock_guard<mutex> ulock(clients_mutex); auto uit = users.find(s); if (uit != users.end()) sess.room = uit->second.room; } sess.sender_nick = nick; sess.last_active = time(0); sess.data.resize(total);
+                sess.file_id = file_id; sess.filename = filename; sess.total_size = total; sess.received = 0; sess.next_pct = 5; sess.room = "å¤§å…"; { lock_guard<mutex> ulock(clients_mutex); auto uit = users.find(s); if (uit != users.end()) sess.room = uit->second.room; } sess.sender_nick = nick; sess.last_active = time(0); sess.data.resize(total);
                 g_uploads[file_id] = sess; send_msg(s, "[UPLOAD_ACK]" + file_id + "|0");
             }
             continue;
@@ -2258,23 +2201,23 @@ void handle_client(SOCKET s) {
             if (it != g_uploads.end()) {
                 string header = "[FILE]" + it->second.filename + "|" + to_string(it->second.total_size) + "\n";
                 string full_data(header); full_data.append(it->second.data.data(), it->second.data.size());
-                broadcast_room(full_data, it->second.room, s); send_msg(s, "[ÏµÍ³] ÎÄ¼şÉÏ´«Íê³É: " + it->second.filename); g_uploads.erase(it);
+                broadcast_room(full_data, it->second.room, s); send_msg(s, "[ç³»ç»Ÿ] æ–‡ä»¶ä¸Šä¼ å®Œæˆ: " + it->second.filename); g_uploads.erase(it);
             }
             continue;
         }
         
         bool muted = false; string cr;
         { lock_guard<mutex> lock(clients_mutex); auto it = users.find(s); if (it == users.end()) break; muted = it->second.muted; cr = it->second.room; }
-        if (muted) { send_msg(s, "[ÏµÍ³] ÄãÒÑ±»½ûÑÔ£¡"); continue; }
+        if (muted) { send_msg(s, "[ç³»ç»Ÿ] ä½ å·²è¢«ç¦è¨€ï¼"); continue; }
         
         if (msg.find("[FILE]") == 0 || msg.find("[IMAGE]") == 0) {
-            broadcast_room("[ÎÄ¼ş] " + nick + " ·¢ËÍÁËÎÄ¼ş", cr, s);
+            broadcast_room("[æ–‡ä»¶] " + nick + " å‘é€äº†æ–‡ä»¶", cr, s);
             broadcast_room(msg, cr, s);
-            send_msg(s, "[ÏµÍ³] ÎÄ¼şÒÑ·¢ËÍ"); continue;
+            send_msg(s, "[ç³»ç»Ÿ] æ–‡ä»¶å·²å‘é€"); continue;
         }
         
-        if (msg.find("[SYSTEM] ÒÑÇĞ»»: ") == 0) continue;
-        if (msg.find("[") == 0) { add_group_message("ÏµÍ³", msg, false, true, false, RGB(80, 180, 80), ""); continue; }
+        if (msg.find("[SYSTEM] å·²åˆ‡æ¢: ") == 0) continue;
+        if (msg.find("[") == 0) { add_group_message("ç³»ç»Ÿ", msg, false, true, false, RGB(80, 180, 80), ""); continue; }
         
         if (msg.find("/w ") == 0) {
             size_t sp = msg.find(" ", 3);
@@ -2283,11 +2226,11 @@ void handle_client(SOCKET s) {
                 string ct = msg.substr(sp + 1);
                 SOCKET target = INVALID_SOCKET;
                 { lock_guard<mutex> plock(clients_mutex); for (SOCKET c : clients) { auto pit = users.find(c); if (pit != users.end() && pit->second.nickname == t) { target = c; break; } } }
-                if (target != INVALID_SOCKET) send_msg(target, "[Ë½ÁÄ] " + nick + ": " + ct);
-                else send_msg(s, "[ÏµÍ³] ÓÃ»§²»ÔÚÏß: " + t);
-                send_msg(s, "[Private] ÎÒ -> " + t + ": " + ct);
+                if (target != INVALID_SOCKET) send_msg(target, "[ç§èŠ] " + nick + ": " + ct);
+                else send_msg(s, "[ç³»ç»Ÿ] ç”¨æˆ·ä¸åœ¨çº¿: " + t);
+                send_msg(s, "[Private] æˆ‘ -> " + t + ": " + ct);
             } else {
-                send_msg(s, "[ÏµÍ³] ÓÃ·¨: /w êÇ³Æ ÄÚÈİ");
+                send_msg(s, "[ç³»ç»Ÿ] ç”¨æ³•: /w æ˜µç§° å†…å®¹");
             }
             continue;
         }
@@ -2299,7 +2242,7 @@ void handle_client(SOCKET s) {
             if (!t.empty() && t != nick) {
                 SOCKET target = INVALID_SOCKET;
                 { lock_guard<mutex> alock(clients_mutex); for (SOCKET c : clients) { auto ait = users.find(c); if (ait != users.end() && ait->second.nickname == t) { target = c; break; } } }
-                if (target != INVALID_SOCKET) send_msg(target, "[@ÌáĞÑ] " + nick + " ÔÚ " + cr + " @ÁËÄã: " + msg);
+                if (target != INVALID_SOCKET) send_msg(target, "[@æé†’] " + nick + " åœ¨ " + cr + " @äº†ä½ : " + msg);
             }
         }        string msg_id = to_string(time(0)) + to_string(rand() % 1000);
         { lock_guard<mutex> lock(g_msg_mutex); g_msg_records[msg_id] = {msg_id, s, nick, cr, time(0)}; }
@@ -2315,7 +2258,7 @@ void handle_client(SOCKET s) {
     { lock_guard<mutex> lock(g_pending_mutex); auto it = g_pending_return.find(ln); if (it != g_pending_return.end() && time(0) - it->second.when < 20) is_update_exit = true; }
     closesocket(s);
     { lock_guard<mutex> lock(clients_mutex); clients.erase(remove(clients.begin(), clients.end(), s), clients.end()); users.erase(s); }
-    add_log("ÓÃ»§Àë¿ª: " + ln, RGB(200, 50, 50));
+    add_log("ç”¨æˆ·ç¦»å¼€: " + ln, RGB(200, 50, 50));
     if (left_udp > 0 && server_running && !is_update_exit) {
         SOCKET w = socket(AF_INET, SOCK_DGRAM, 0);
         if (w != INVALID_SOCKET) {
@@ -2324,7 +2267,7 @@ void handle_client(SOCKET s) {
             string pk = "LAN_CHAT_RELINK";
             for (int i = 0; i < 3; i++) { sendto(w, pk.c_str(), (int)pk.length(), 0, (sockaddr*)&wa, sizeof(wa)); Sleep(150); }
             closesocket(w);
-            add_log("ÒÑÏò " + ln + " ·¢ËÍÖØÁ¬ÕÙ»Ø", RGB(120, 120, 120));
+            add_log("å·²å‘ " + ln + " å‘é€é‡è¿å¬å›", RGB(120, 120, 120));
         }
     }
     sb_unbind_account(ln);
@@ -2343,7 +2286,7 @@ void update_lists() {
             if (it == users.end() || it->second.nickname.empty()) continue;
             user_cnt++;
             int m = (time(0) - it->second.join_time) / 60; string ts = m < 60 ? to_string(m) + "m" : to_string(m / 60) + "h";
-            string marker = it->second.muted ? " [½ûÑÔ]" : "";
+            string marker = it->second.muted ? " [ç¦è¨€]" : "";
             string display = it->second.nickname + "  [" + it->second.room + "]  " + ts + marker + "  " + it->second.ip;
             SendMessageA(g_users, LB_ADDSTRING, 0, (LPARAM)display.c_str());
         }
@@ -2351,13 +2294,13 @@ void update_lists() {
             int cnt = 0;
             for (SOCKET c : clients) { auto it = users.find(c); if (it != users.end() && it->second.room == r.first) cnt++; }
             string display = r.first + "  (" + to_string(cnt) + ")";
-            if (r.second.is_private) display += " [Ë½ÃÜ]";
+            if (r.second.is_private) display += " [ç§å¯†]";
             SendMessageA(g_rooms, LB_ADDSTRING, 0, (LPARAM)display.c_str());
         }
     }
     if (room_sel >= 0) SendMessageA(g_rooms, LB_SETCURSEL, room_sel, 0);
     if (user_sel >= 0) SendMessageA(g_users, LB_SETCURSEL, user_sel, 0);
-    string status = "ÔËĞĞÖĞ      ÔÚÏß: " + to_string(user_cnt) + "    ·¿¼ä: " + to_string(rooms_map.size()) + "    ¶Ë¿Ú: " + to_string(g_port) + "    IP: " + server_ip;
+    string status = "è¿è¡Œä¸­      åœ¨çº¿: " + to_string(user_cnt) + "    æˆ¿é—´: " + to_string(rooms_map.size()) + "    ç«¯å£: " + to_string(g_port) + "    IP: " + server_ip;
     SetWindowTextA(g_status, status.c_str());
 }
 
@@ -2367,10 +2310,10 @@ void create_fonts() {
     if (g_small_font) DeleteObject(g_small_font);
     if (g_section_font) DeleteObject(g_section_font);
     int base = current_font_size;
-    g_font = CreateFontA(-base, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "Î¢ÈíÑÅºÚ");
-    g_title_font = CreateFontA(-(base + 2), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "Î¢ÈíÑÅºÚ");
-    g_small_font = CreateFontA(-(base - 2), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "Î¢ÈíÑÅºÚ");
-    g_section_font = CreateFontA(-(base + 1), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "Î¢ÈíÑÅºÚ");
+    g_font = CreateFontA(-base, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "å¾®è½¯é›…é»‘");
+    g_title_font = CreateFontA(-(base + 2), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "å¾®è½¯é›…é»‘");
+    g_small_font = CreateFontA(-(base - 2), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "å¾®è½¯é›…é»‘");
+    g_section_font = CreateFontA(-(base + 1), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, "å¾®è½¯é›…é»‘");
 }
 
 BOOL CALLBACK SetFontCallback(HWND hChild, LPARAM lp) { SendMessageA(hChild, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }
@@ -2579,7 +2522,7 @@ void draw_srv_tb_button(DRAWITEMSTRUCT* d) {
         SetTextColor(dc, pressed ? RGB(28, 78, 200) : RGB(45, 104, 235)); SetBkMode(dc, TRANSPARENT);
         HFONT of = (HFONT)SelectObject(dc, g_font);
         RECT tr = r; tr.bottom += 1;
-        DrawTextA(dc, "ÍË³ö³ÌĞò", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextA(dc, "é€€å‡ºç¨‹åº", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dc, of);
         return;
     }
@@ -2600,23 +2543,23 @@ void draw_title_strip(HDC hdc, int w) {
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, g_c_section);
     RECT tr = { 24, 0, 24 + 10 * current_font_size, g_tb_h };
-    DrawTextA(hdc, "¾ÖÓòÍøÁÄÌì", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
-    SIZE sz; sz.cx = 0; sz.cy = 0; GetTextExtentPoint32A(hdc, "¾ÖÓòÍøÁÄÌì", 10, &sz);
+    DrawTextA(hdc, "å±€åŸŸç½‘èŠå¤©", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    SIZE sz; sz.cx = 0; sz.cy = 0; GetTextExtentPoint32A(hdc, "å±€åŸŸç½‘èŠå¤©", 10, &sz);
     SelectObject(hdc, g_font);
     SetTextColor(hdc, RGB(138, 148, 164));
     RECT tr2 = { 30 + sz.cx, 0, 130 + sz.cx, g_tb_h };
-    DrawTextA(hdc, "·şÎñÆ÷", -1, &tr2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    DrawTextA(hdc, "æœåŠ¡å™¨", -1, &tr2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
     SelectObject(hdc, g_small_font);
     SetTextColor(hdc, RGB(160, 169, 183));
     RECT tr3 = { 106 + sz.cx, 0, 210 + sz.cx, g_tb_h };
-    DrawTextA(hdc, "v8.9.4", -1, &tr3, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+    DrawTextA(hdc, "v8.9.3", -1, &tr3, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
     SelectObject(hdc, of);
 }
 void add_tray_icon() {
     if (g_tray_added || !g_hwnd) return;
     ZeroMemory(&g_nid, sizeof(g_nid)); g_nid.cbSize = sizeof(g_nid); g_nid.hWnd = g_hwnd; g_nid.uID = 1;
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; g_nid.uCallbackMessage = WM_TRAYICON; g_nid.hIcon = LoadIcon(NULL, IDI_APPLICATION);
-    strcpy(g_nid.szTip, "¾ÖÓòÍøÁÄÌì·şÎñÆ÷ v8.9.4");
+    strcpy(g_nid.szTip, "å±€åŸŸç½‘èŠå¤©æœåŠ¡å™¨ v8.9.3");
     if (Shell_NotifyIconA(NIM_ADD, &g_nid)) g_tray_added = true;
 }
 
@@ -2636,44 +2579,44 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_tb_close = CreateWindowExA(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, hwnd, (HMENU)1082, NULL, NULL);
             g_tb_quit = CreateWindowExA(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, hwnd, (HMENU)1083, NULL, NULL);
             g_bg = CreateSolidBrush(COLOR_BG); g_panel_bg = CreateSolidBrush(COLOR_PANEL_BG); g_edit_bg = CreateSolidBrush(COLOR_EDIT_BG); g_status_bg = CreateSolidBrush(COLOR_STATUS_BG);
-            g_ip_label = CreateWindowExA(0, "STATIC", "ÕıÔÚ»ñÈ¡·şÎñÆ÷ĞÅÏ¢...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 10, 620, 36, hwnd, NULL, NULL, NULL);
-            g_pwd_check = CreateWindowExA(0, "BUTTON", "ÆôÓÃÃÜÂë", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 640, 10, 160, 36, hwnd, (HMENU)1020, NULL, NULL);
+            g_ip_label = CreateWindowExA(0, "STATIC", "æ­£åœ¨è·å–æœåŠ¡å™¨ä¿¡æ¯...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 10, 620, 36, hwnd, NULL, NULL, NULL);
+            g_pwd_check = CreateWindowExA(0, "BUTTON", "å¯ç”¨å¯†ç ", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 640, 10, 160, 36, hwnd, (HMENU)1020, NULL, NULL);
             g_pwd_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, 805, 10, 160, 36, hwnd, NULL, NULL, NULL);
-            SendMessageA(g_pwd_edit, EM_SETLIMITTEXT, 32, 0); CreateWindowExA(0, "BUTTON", "Ó¦ÓÃ", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 970, 10, 90, 36, hwnd, (HMENU)1021, NULL, NULL);
-            g_pwd_status = CreateWindowExA(0, "STATIC", "ÃÜÂë: Î´ÆôÓÃ", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 1065, 10, 120, 36, hwnd, NULL, NULL, NULL);
-            g_dark_check = CreateWindowExA(0, "BUTTON", "ÉîÉ«", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 1160, 622, 84, 32, hwnd, (HMENU)1022, NULL, NULL);
+            SendMessageA(g_pwd_edit, EM_SETLIMITTEXT, 32, 0); CreateWindowExA(0, "BUTTON", "åº”ç”¨", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 970, 10, 90, 36, hwnd, (HMENU)1021, NULL, NULL);
+            g_pwd_status = CreateWindowExA(0, "STATIC", "å¯†ç : æœªå¯ç”¨", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 1065, 10, 120, 36, hwnd, NULL, NULL, NULL);
+            g_dark_check = CreateWindowExA(0, "BUTTON", "æ·±è‰²", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 1160, 622, 84, 32, hwnd, (HMENU)1022, NULL, NULL);
             g_line1 = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ, 8, 54, 1180, 2, hwnd, NULL, NULL, NULL);
-            g_log_title = CreateWindowExA(0, "STATIC", "ÁÄÌì¼ÇÂ¼", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 64, 660, 32, hwnd, NULL, NULL, NULL);
+            g_log_title = CreateWindowExA(0, "STATIC", "èŠå¤©è®°å½•", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 64, 660, 32, hwnd, NULL, NULL, NULL);
             { WNDCLASSEXA wlc = {}; wlc.cbSize = sizeof(wlc); wlc.lpfnWndProc = SrvLogProc; wlc.hInstance = GetModuleHandleA(NULL); wlc.hCursor = LoadCursorA(NULL, IDC_ARROW); wlc.lpszClassName = "SrvLog893"; RegisterClassExA(&wlc); }
             g_log = CreateWindowExA(0, "SrvLog893", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL, 8, 100, 660, 456, hwnd, NULL, NULL, NULL);
-             g_users_title = CreateWindowExA(0, "STATIC", "ÔÚÏßÓÃ»§", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 64, 508, 32, hwnd, NULL, NULL, NULL);
+             g_users_title = CreateWindowExA(0, "STATIC", "åœ¨çº¿ç”¨æˆ·", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 64, 508, 32, hwnd, NULL, NULL, NULL);
             g_users = CreateWindowExA(0, "LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 680, 100, 508, 180, hwnd, (HMENU)100, NULL, NULL);
-            g_rooms_title = CreateWindowExA(0, "STATIC", "·¿¼äÁĞ±í", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 290, 508, 32, hwnd, NULL, NULL, NULL);
+            g_rooms_title = CreateWindowExA(0, "STATIC", "æˆ¿é—´åˆ—è¡¨", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 680, 290, 508, 32, hwnd, NULL, NULL, NULL);
             g_rooms = CreateWindowExA(0, "LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 680, 326, 360, 180, hwnd, NULL, NULL, NULL);
-            g_del_room_btn = CreateWindowExA(0, "BUTTON", "É¾³ı·¿¼ä", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1050, 326, 138, 44, hwnd, (HMENU)1010, NULL, NULL);
+            g_del_room_btn = CreateWindowExA(0, "BUTTON", "åˆ é™¤æˆ¿é—´", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1050, 326, 138, 44, hwnd, (HMENU)1010, NULL, NULL);
             g_line2 = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ, 8, 610, 1180, 2, hwnd, NULL, NULL, NULL);
-            g_kick_btn = CreateWindowExA(0, "BUTTON", "Ìß³öÓÃ»§", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 8, 622, 170, 44, hwnd, (HMENU)1003, NULL, NULL);
-            g_mute_btn = CreateWindowExA(0, "BUTTON", "½ûÑÔÓÃ»§", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 186, 622, 170, 44, hwnd, (HMENU)1004, NULL, NULL);
-            g_unmute_btn = CreateWindowExA(0, "BUTTON", "½â³ı½ûÑÔ", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 364, 622, 170, 44, hwnd, (HMENU)1005, NULL, NULL);
-            g_refresh_btn = CreateWindowExA(0, "BUTTON", "Ë¢ĞÂÁĞ±í", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 542, 622, 170, 44, hwnd, (HMENU)1008, NULL, NULL);
+            g_kick_btn = CreateWindowExA(0, "BUTTON", "è¸¢å‡ºç”¨æˆ·", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 8, 622, 170, 44, hwnd, (HMENU)1003, NULL, NULL);
+            g_mute_btn = CreateWindowExA(0, "BUTTON", "ç¦è¨€ç”¨æˆ·", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 186, 622, 170, 44, hwnd, (HMENU)1004, NULL, NULL);
+            g_unmute_btn = CreateWindowExA(0, "BUTTON", "è§£é™¤ç¦è¨€", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 364, 622, 170, 44, hwnd, (HMENU)1005, NULL, NULL);
+            g_refresh_btn = CreateWindowExA(0, "BUTTON", "åˆ·æ–°åˆ—è¡¨", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 542, 622, 170, 44, hwnd, (HMENU)1008, NULL, NULL);
             g_font_up_btn = CreateWindowExA(0, "BUTTON", "A+", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1080, 622, 60, 44, hwnd, (HMENU)2031, NULL, NULL);
             g_font_down_btn = CreateWindowExA(0, "BUTTON", "A-", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1148, 622, 60, 44, hwnd, (HMENU)2032, NULL, NULL);
             g_ban_ip_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 8, 672, 200, 36, hwnd, NULL, NULL, NULL);
-            g_ban_ip_btn = CreateWindowExA(0, "BUTTON", "·â½û IP", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 216, 672, 90, 36, hwnd, (HMENU)1100, NULL, NULL);
-            g_unban_ip_btn = CreateWindowExA(0, "BUTTON", "½â·â IP", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 314, 672, 100, 36, hwnd, (HMENU)1101, NULL, NULL);
-            g_banlist_btn = CreateWindowExA(0, "BUTTON", "ºÚÃûµ¥", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 422, 672, 110, 36, hwnd, (HMENU)1102, NULL, NULL);
-            g_room_label = CreateWindowExA(0, "STATIC", "ĞÂ·¿¼ä", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 718, 95, 36, hwnd, NULL, NULL, NULL);
+            g_ban_ip_btn = CreateWindowExA(0, "BUTTON", "å°ç¦ IP", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 216, 672, 90, 36, hwnd, (HMENU)1100, NULL, NULL);
+            g_unban_ip_btn = CreateWindowExA(0, "BUTTON", "è§£å° IP", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 314, 672, 100, 36, hwnd, (HMENU)1101, NULL, NULL);
+            g_banlist_btn = CreateWindowExA(0, "BUTTON", "é»‘åå•", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 422, 672, 110, 36, hwnd, (HMENU)1102, NULL, NULL);
+            g_room_label = CreateWindowExA(0, "STATIC", "æ–°æˆ¿é—´", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 718, 95, 36, hwnd, NULL, NULL, NULL);
             g_room_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 100, 718, 150, 36, hwnd, NULL, NULL, NULL);
-            g_room_private_check = CreateWindowExA(0, "BUTTON", "Ë½ÃÜ", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 258, 718, 90, 36, hwnd, (HMENU)1103, NULL, NULL);
+            g_room_private_check = CreateWindowExA(0, "BUTTON", "ç§å¯†", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_FLAT, 258, 718, 90, 36, hwnd, (HMENU)1103, NULL, NULL);
             g_room_pwd_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, 354, 718, 130, 36, hwnd, NULL, NULL, NULL);
-            g_add_room_btn = CreateWindowExA(0, "BUTTON", "Ìí¼Ó", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 492, 718, 74, 36, hwnd, (HMENU)1007, NULL, NULL);
-            g_help_btn = CreateWindowExA(0, "BUTTON", "°ïÖú", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 574, 718, 74, 36, hwnd, (HMENU)1009, NULL, NULL);
-            g_notice_label = CreateWindowExA(0, "STATIC", "¹«¸æ", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 762, 90, 40, hwnd, NULL, NULL, NULL);
+            g_add_room_btn = CreateWindowExA(0, "BUTTON", "æ·»åŠ ", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 492, 718, 74, 36, hwnd, (HMENU)1007, NULL, NULL);
+            g_help_btn = CreateWindowExA(0, "BUTTON", "å¸®åŠ©", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 574, 718, 74, 36, hwnd, (HMENU)1009, NULL, NULL);
+            g_notice_label = CreateWindowExA(0, "STATIC", "å…¬å‘Š", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 8, 762, 90, 40, hwnd, NULL, NULL, NULL);
             g_notice_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 102, 762, 900, 40, hwnd, NULL, NULL, NULL);
     g_chat_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 102, 808, 800, 40, hwnd, (HMENU)1070, NULL, NULL);
-    g_chat_btn = CreateWindowExA(0, "BUTTON", "·¢ÑÔ", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 910, 808, 150, 40, hwnd, (HMENU)1071, NULL, NULL);
-            g_send_notice_btn = CreateWindowExA(0, "BUTTON", "·¢ËÍ¹«¸æ", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1010, 762, 178, 40, hwnd, (HMENU)1006, NULL, NULL);
-            g_status = CreateWindowExA(0, "STATIC", "·şÎñÆ÷Æô¶¯ÖĞ...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 790, 1200, 32, hwnd, NULL, NULL, NULL);
+    g_chat_btn = CreateWindowExA(0, "BUTTON", "å‘è¨€", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 910, 808, 150, 40, hwnd, (HMENU)1071, NULL, NULL);
+            g_send_notice_btn = CreateWindowExA(0, "BUTTON", "å‘é€å…¬å‘Š", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 1010, 762, 178, 40, hwnd, (HMENU)1006, NULL, NULL);
+            g_status = CreateWindowExA(0, "STATIC", "æœåŠ¡å™¨å¯åŠ¨ä¸­...", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 790, 1200, 32, hwnd, NULL, NULL, NULL);
             refresh_all_fonts();
             SendMessageA(g_users, LB_SETITEMHEIGHT, 0, 26);
             SendMessageA(g_rooms, LB_SETITEMHEIGHT, 0, 26);
@@ -2681,9 +2624,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 char cls[64] = ""; GetClassNameA(ch, cls, 64);
                 if (strcmp(cls, "Edit") == 0) SendMessageA(ch, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(10, 10));
             }
-            rooms_map["´óÌü"] = {"´óÌü", false, ""}; rooms_map["¼¼Êõ"] = {"¼¼Êõ", false, ""}; rooms_map["ÏĞÁÄ"] = {"ÏĞÁÄ", false, ""}; rooms_map["ÓÎÏ·"] = {"ÓÎÏ·", false, ""}; rooms_map["ÒôÀÖ"] = {"ÒôÀÖ", false, ""};
+            rooms_map["å¤§å…"] = {"å¤§å…", false, ""}; rooms_map["æŠ€æœ¯"] = {"æŠ€æœ¯", false, ""}; rooms_map["é—²èŠ"] = {"é—²èŠ", false, ""}; rooms_map["æ¸¸æˆ"] = {"æ¸¸æˆ", false, ""}; rooms_map["éŸ³ä¹"] = {"éŸ³ä¹", false, ""};
             load_server_config();
-            if (password_enabled) { SetWindowTextA(g_pwd_edit, server_password.c_str()); SendMessageA(g_pwd_check, BM_SETCHECK, BST_CHECKED, 0); SetWindowTextA(g_pwd_status, "ÃÜÂë: ÒÑÆôÓÃ"); }
+            if (password_enabled) { SetWindowTextA(g_pwd_edit, server_password.c_str()); SendMessageA(g_pwd_check, BM_SETCHECK, BST_CHECKED, 0); SetWindowTextA(g_pwd_status, "å¯†ç : å·²å¯ç”¨"); }
             update_lists();
             
             thread([](){
@@ -2699,15 +2642,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (bind(ss, (struct sockaddr*)&addr, sizeof(addr)) != SOCKET_ERROR) { g_port = p; g_listen_sock = ss; bound = true; break; }
                 }
                 if (!bound) {
-                    add_log("¶Ë¿Ú " + to_string(start_port) + "-" + to_string(start_port + 9) + " È«²¿±»Õ¼ÓÃ£¬Çë½áÊø¾ÉµÄ·şÎñÆ÷½ø³ÌºóÖØÊÔ", RGB(200, 50, 50));
+                    add_log("ç«¯å£ " + to_string(start_port) + "-" + to_string(start_port + 9) + " å…¨éƒ¨è¢«å ç”¨ï¼Œè¯·ç»“æŸæ—§çš„æœåŠ¡å™¨è¿›ç¨‹åé‡è¯•", RGB(200, 50, 50));
                     server_running = false; return;
                 }
-                if (g_port != start_port) add_log("¶Ë¿Ú " + to_string(start_port) + " ±»Õ¼ÓÃ£¬ÒÑ×Ô¶¯¸ÄÓÃ " + to_string(g_port), RGB(200, 130, 0));
+                if (g_port != start_port) add_log("ç«¯å£ " + to_string(start_port) + " è¢«å ç”¨ï¼Œå·²è‡ªåŠ¨æ”¹ç”¨ " + to_string(g_port), RGB(200, 130, 0));
                 g_pref_port = g_port; save_server_config();
                 listen(ss, MAX_CLIENTS + 10);
                 char hostname[256]; gethostname(hostname, sizeof(hostname)); hostent* host = gethostbyname(hostname);
                 if (host) { for (int i = 0; host->h_addr_list[i]; i++) { in_addr ip; memcpy(&ip, host->h_addr_list[i], sizeof(ip)); string ip_str = inet_ntoa(ip); if (ip_str != "127.0.0.1" && ip_str.find("169.254") != 0) { server_ip = ip_str; break; } } }
-                SetWindowTextA(g_ip_label, ("·şÎñÆ÷ IP: " + server_ip + "    ¶Ë¿Ú: " + to_string(g_port)).c_str()); add_log("·şÎñÆ÷ÒÑÆô¶¯ IP: " + server_ip, RGB(0, 150, 0));
+                SetWindowTextA(g_ip_label, ("æœåŠ¡å™¨ IP: " + server_ip + "    ç«¯å£: " + to_string(g_port)).c_str()); add_log("æœåŠ¡å™¨å·²å¯åŠ¨ IP: " + server_ip, RGB(0, 150, 0));
                 while (server_running) {
                     SOCKET cs = accept(ss, nullptr, nullptr);
                     if (cs == INVALID_SOCKET) {
@@ -2716,7 +2659,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         continue;
                     }
                     bool full; { lock_guard<mutex> lock(clients_mutex); full = clients.size() >= MAX_CLIENTS; }
-                    if (full) { send_msg(cs, "[ÏµÍ³] ÒÑÂú£¡"); closesocket(cs); continue; }
+                    if (full) { send_msg(cs, "[ç³»ç»Ÿ] å·²æ»¡ï¼"); closesocket(cs); continue; }
                     thread(handle_client, cs).detach();
                 }
             }).detach();
@@ -2747,7 +2690,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (lp == WM_LBUTTONDBLCLK) { ShowWindow(hwnd, SW_SHOW); SetForegroundWindow(hwnd); }
             else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
                 POINT pt; GetCursorPos(&pt); HMENU hMenu = CreatePopupMenu();
-                AppendMenuA(hMenu, MF_STRING, 4001, "ÏÔÊ¾´°¿Ú"); AppendMenuA(hMenu, MF_SEPARATOR, 0, NULL); AppendMenuA(hMenu, MF_STRING, 4002, "ÍË³ö");
+                AppendMenuA(hMenu, MF_STRING, 4001, "æ˜¾ç¤ºçª—å£"); AppendMenuA(hMenu, MF_SEPARATOR, 0, NULL); AppendMenuA(hMenu, MF_STRING, 4002, "é€€å‡º");
                 SetForegroundWindow(hwnd); int cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, NULL);
                 DestroyMenu(hMenu); PostMessageA(hwnd, WM_NULL, 0, 0);
                 if (cmd == 4001) { ShowWindow(hwnd, SW_SHOW); SetForegroundWindow(hwnd); }
@@ -2761,7 +2704,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             char cls[64] = ""; GetClassNameA(hCtrl, cls, 64);
             if (strcmp(cls, "Static") == 0) {
                 char txt[128] = ""; GetWindowTextA(hCtrl, txt, 128);
-                if (strstr(txt, "ÔÚÏßÓÃ»§") || strstr(txt, "·¿¼äÁĞ±í") || strstr(txt, "ÁÄÌì¼ÇÂ¼") || strstr(txt, "¹«¸æ")) { SetTextColor(hdc, COLOR_SECTION_FG); SetBkColor(hdc, COLOR_PANEL_BG); return (LRESULT)g_panel_bg; }
+                if (strstr(txt, "åœ¨çº¿ç”¨æˆ·") || strstr(txt, "æˆ¿é—´åˆ—è¡¨") || strstr(txt, "èŠå¤©è®°å½•") || strstr(txt, "å…¬å‘Š")) { SetTextColor(hdc, COLOR_SECTION_FG); SetBkColor(hdc, COLOR_PANEL_BG); return (LRESULT)g_panel_bg; }
             }
             SetTextColor(hdc, g_c_text); SetBkColor(hdc, COLOR_PANEL_BG); return (LRESULT)g_panel_bg;
         }
@@ -2773,22 +2716,22 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == 1081) { ShowWindow(hwnd, SW_MINIMIZE); return 0; }
             if (id == 1082) { PostMessageA(hwnd, WM_CLOSE, 0, 0); return 0; }
             if (id == 1083) { save_server_config(); srv_quit(hwnd); return 0; }
-            if (id == 1022) { bool d = (SendMessageA(g_dark_check, BM_GETCHECK, 0, 0) == BST_CHECKED); apply_server_theme(d); SetWindowTextA(g_dark_check, d ? "[¡Ì] ÉîÉ«" : "ÉîÉ«"); return 0; }
+            if (id == 1022) { bool d = (SendMessageA(g_dark_check, BM_GETCHECK, 0, 0) == BST_CHECKED); apply_server_theme(d); SetWindowTextA(g_dark_check, d ? "[âˆš] æ·±è‰²" : "æ·±è‰²"); return 0; }
             if (id == 1021) {
                 bool checked = (SendMessageA(g_pwd_check, BM_GETCHECK, 0, 0) == BST_CHECKED); char pwd[256]; GetWindowTextA(g_pwd_edit, pwd, 256);
-                if (checked) { if (strlen(pwd) == 0) { MessageBoxA(hwnd, "ÇëÊäÈëÃÜÂë", "ÌáÊ¾", MB_OK); return 0; } server_password = pwd; password_enabled = true; SetWindowTextA(g_pwd_status, "ÃÜÂë: ÒÑÆôÓÃ"); }
-                else { password_enabled = false; server_password = ""; SetWindowTextA(g_pwd_edit, ""); SetWindowTextA(g_pwd_status, "ÃÜÂë: Î´ÆôÓÃ"); }
+                if (checked) { if (strlen(pwd) == 0) { MessageBoxA(hwnd, "è¯·è¾“å…¥å¯†ç ", "æç¤º", MB_OK); return 0; } server_password = pwd; password_enabled = true; SetWindowTextA(g_pwd_status, "å¯†ç : å·²å¯ç”¨"); }
+                else { password_enabled = false; server_password = ""; SetWindowTextA(g_pwd_edit, ""); SetWindowTextA(g_pwd_status, "å¯†ç : æœªå¯ç”¨"); }
                 save_server_config();
             }
-            else if (id == 1006) { char n[512]; GetWindowTextA(g_notice_edit, n, 512); if (strlen(n) > 0) { broadcast_all("[¹«¸æ] " + string(n)); SetWindowTextA(g_notice_edit, ""); } }
+            else if (id == 1006) { char n[512]; GetWindowTextA(g_notice_edit, n, 512); if (strlen(n) > 0) { broadcast_all("[å…¬å‘Š] " + string(n)); SetWindowTextA(g_notice_edit, ""); } }
     else if (id == 1071) {
         char n[512]; GetWindowTextA(g_chat_edit, n, 512);
         string m = n;
         size_t a = m.find_first_not_of(" \t"); if (a != string::npos) m = m.substr(a); else m = "";
         size_t b = m.find_last_not_of(" \t"); if (b != string::npos) m = m.substr(0, b + 1);
         if (!m.empty()) {
-            broadcast_all("[ÏµÍ³] ¹ÜÀíÔ±: " + m);
-            add_log("¹ÜÀíÔ±: " + m, RGB(60, 110, 210));
+            broadcast_all("[ç³»ç»Ÿ] ç®¡ç†å‘˜: " + m);
+            add_log("ç®¡ç†å‘˜: " + m, RGB(60, 110, 210));
             SetWindowTextA(g_chat_edit, "");
         }
     }
@@ -2797,8 +2740,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (strlen(n) > 0) {
                     if (rooms_map.find(string(n)) == rooms_map.end()) {
                         rooms_map[string(n)] = {n, priv, priv ? string(pwd) : ""}; update_lists(); broadcast_room_list(); save_server_config();
-                        SetWindowTextA(g_room_edit, ""); SetWindowTextA(g_room_pwd_edit, ""); add_log("´´½¨·¿¼ä: " + string(n), RGB(0, 150, 0));
-                    } else MessageBoxA(hwnd, "·¿¼äÒÑ´æÔÚ", "ÌáÊ¾", MB_OK);
+                        SetWindowTextA(g_room_edit, ""); SetWindowTextA(g_room_pwd_edit, ""); add_log("åˆ›å»ºæˆ¿é—´: " + string(n), RGB(0, 150, 0));
+                    } else MessageBoxA(hwnd, "æˆ¿é—´å·²å­˜åœ¨", "æç¤º", MB_OK);
                 }
             }
             else if (id == 1008) update_lists();
@@ -2810,17 +2753,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (n.length() > 2 && (unsigned char)n[0] == 0xA1 && (unsigned char)n[1] == 0xF4) n = n.substr(2);
                     size_t p1 = n.find("  ("); if (p1 != string::npos) n = n.substr(0, p1);
                     while (!n.empty() && n.back() == ' ') n.pop_back();
-                    if (n == "´óÌü") { MessageBoxA(hwnd, "²»ÄÜÉ¾³ıÄ¬ÈÏ·¿¼ä'´óÌü'£¡", "´íÎó", MB_OK | MB_ICONERROR); return 0; }
-                    if (MessageBoxA(hwnd, ("È·¶¨É¾³ı·¿¼ä '" + n + "'£¿").c_str(), "È·ÈÏ", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                    if (n == "å¤§å…") { MessageBoxA(hwnd, "ä¸èƒ½åˆ é™¤é»˜è®¤æˆ¿é—´'å¤§å…'ï¼", "é”™è¯¯", MB_OK | MB_ICONERROR); return 0; }
+                    if (MessageBoxA(hwnd, ("ç¡®å®šåˆ é™¤æˆ¿é—´ '" + n + "'ï¼Ÿ").c_str(), "ç¡®è®¤", MB_YESNO | MB_ICONWARNING) == IDYES) {
                         vector<SOCKET> moved; { lock_guard<mutex> lock(clients_mutex); for (SOCKET c : clients) if (users[c].room == n) moved.push_back(c); }
-                        for (SOCKET c : moved) send_msg(c, "[SYSTEM] ·¿¼äÒÑÉ¾³ı£¬ÄãÒÑÒÆÖÁ´óÌü");
+                        for (SOCKET c : moved) send_msg(c, "[SYSTEM] æˆ¿é—´å·²åˆ é™¤ï¼Œä½ å·²ç§»è‡³å¤§å…");
                         rooms_map.erase(n); broadcast_all("[ROOMDEL]" + n); broadcast_room_list(); update_lists(); broadcast_user_list();
                     }
                 }
             }
             else if (id == 1003 || id == 1004 || id == 1005) {
                 int idx = SendMessageA(g_users, LB_GETCURSEL, 0, 0);
-                if (idx < 0) { MessageBoxA(hwnd, "ÇëÏÈÑ¡ÔñÓÃ»§£¡", "ÌáÊ¾", MB_OK); break; }
+                if (idx < 0) { MessageBoxA(hwnd, "è¯·å…ˆé€‰æ‹©ç”¨æˆ·ï¼", "æç¤º", MB_OK); break; }
                 char b[256]; SendMessageA(g_users, LB_GETTEXT, idx, (LPARAM)b); string n(b);
                 while (!n.empty() && n[0] == ' ') n = n.substr(1);
                 if (n.length() > 2 && (unsigned char)n[0] == 0xA1 && (unsigned char)n[1] == 0xF1) n = n.substr(2);
@@ -2831,7 +2774,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             else if (id == 1100) { char ip[64]; GetWindowTextA(g_ban_ip_edit, ip, 64); if (strlen(ip) > 0) { ban_ip(ip, true); SetWindowTextA(g_ban_ip_edit, ""); } }
             else if (id == 1101) { char ip[64]; GetWindowTextA(g_ban_ip_edit, ip, 64); if (strlen(ip) > 0) { ban_ip(ip, false); SetWindowTextA(g_ban_ip_edit, ""); } }
-            else if (id == 1102) { string list = "ºÚÃûµ¥:\n"; { lock_guard<mutex> lock(g_banned_mutex); for (auto& ip : g_banned_ips) list += ip + "\n"; if (g_banned_ips.empty()) list += "(¿Õ)"; } MessageBoxA(hwnd, list.c_str(), "IP ºÚÃûµ¥", MB_OK); }
+            else if (id == 1102) { string list = "é»‘åå•:\n"; { lock_guard<mutex> lock(g_banned_mutex); for (auto& ip : g_banned_ips) list += ip + "\n"; if (g_banned_ips.empty()) list += "(ç©º)"; } MessageBoxA(hwnd, list.c_str(), "IP é»‘åå•", MB_OK); }
             else if (id == 2031) { if (current_font_size < 40) { current_font_size += 2; refresh_all_fonts(); layout_server(win_w, win_h); } }
             else if (id == 2032) { if (current_font_size > 10) { current_font_size -= 2; refresh_all_fonts(); layout_server(win_w, win_h); } }
             break;
@@ -2849,7 +2792,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (pt.y < 42) return HTCAPTION;
             break;
         }
-        case WM_CLOSE: { ShowWindow(hwnd, SW_HIDE); show_balloon("¾ÖÓòÍøÁÄÌì·şÎñÆ÷ v8.9.4", "·şÎñÆ÷ÒÑ×îĞ¡»¯µ½ÍĞÅÌ"); return 0; }
+        case WM_CLOSE: { ShowWindow(hwnd, SW_HIDE); show_balloon("å±€åŸŸç½‘èŠå¤©æœåŠ¡å™¨ v8.9.3", "æœåŠ¡å™¨å·²æœ€å°åŒ–åˆ°æ‰˜ç›˜"); return 0; }
         case WM_DESTROY: {
             remove_tray_icon(); if (g_listen_sock != INVALID_SOCKET) { closesocket(g_listen_sock); g_listen_sock = INVALID_SOCKET; }
             { lock_guard<mutex> lock(clients_mutex); for (SOCKET c : clients) closesocket(c); clients.clear(); }
@@ -2877,7 +2820,7 @@ void EnableDPIAware() {
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int nS) {
     HANDLE hOnce = CreateMutexA(NULL, TRUE, "LanChatServer_Single_v890");
     if (hOnce && GetLastError() == ERROR_ALREADY_EXISTS) {
-        MessageBoxA(NULL, "·şÎñÆ÷ÒÑ¾­ÔÚÔËĞĞÁË¡£\nÇëµ½ÏµÍ³ÍĞÅÌÓÒ¼ü¡¸ÍË³ö¡¹¾ÉµÄÄÇ¸ö£¬»òÖ±½ÓÊ¹ÓÃÒÑ´ò¿ªµÄ·şÎñÆ÷´°¿Ú¡£", "¾ÖÓòÍøÁÄÌì·şÎñÆ÷", MB_OK | MB_ICONINFORMATION);
+        MessageBoxA(NULL, "æœåŠ¡å™¨å·²ç»åœ¨è¿è¡Œäº†ã€‚\nè¯·åˆ°ç³»ç»Ÿæ‰˜ç›˜å³é”®ã€Œé€€å‡ºã€æ—§çš„é‚£ä¸ªï¼Œæˆ–ç›´æ¥ä½¿ç”¨å·²æ‰“å¼€çš„æœåŠ¡å™¨çª—å£ã€‚", "å±€åŸŸç½‘èŠå¤©æœåŠ¡å™¨", MB_OK | MB_ICONINFORMATION);
         return 0;
     }
     {
@@ -2885,17 +2828,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int nS) {
         string sdir = spath; size_t sps = sdir.find_last_of("\\/");
         if (sps != string::npos) sdir = sdir.substr(0, sps + 1); else sdir = "";
         g_accounts_path = sdir + "accounts.dat";
-        g_acc_set_path = sdir + "account_settings.dat";
         accounts_load();
-        acc_settings_load();
     }
     load_winhttp_srv(); sb_init(); EnableDPIAware(); SetConsoleOutputCP(936); SetConsoleCP(936);
     INITCOMMONCONTROLSEX icex; icex.dwSize = sizeof(icex); icex.dwICC = ICC_STANDARD_CLASSES; InitCommonControlsEx(&icex);
     srand((unsigned int)time(0)); decrypt_ai_key(); decrypt_bocha_key();
     WNDCLASSA wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = "SrvV883";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = CreateSolidBrush(COLOR_BG); RegisterClassA(&wc);
-    g_hwnd = CreateWindowExA(0, "SrvV883", "¾ÖÓòÍøÁÄÌì·şÎñÆ÷ v8.9.4", WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 900, NULL, NULL, hi, NULL);
-    if (!g_hwnd) { MessageBoxA(NULL, "´´½¨´°¿ÚÊ§°Ü£¡", "´íÎó", MB_OK | MB_ICONERROR); return 1; }
+    g_hwnd = CreateWindowExA(0, "SrvV883", "å±€åŸŸç½‘èŠå¤©æœåŠ¡å™¨ v8.9.3", WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 900, NULL, NULL, hi, NULL);
+    if (!g_hwnd) { MessageBoxA(NULL, "åˆ›å»ºçª—å£å¤±è´¥ï¼", "é”™è¯¯", MB_OK | MB_ICONERROR); return 1; }
     ShowWindow(g_hwnd, nS); UpdateWindow(g_hwnd); SetTimer(g_hwnd, 1, 3000, NULL);
     MSG m; while (GetMessage(&m, NULL, 0, 0)) { TranslateMessage(&m); DispatchMessage(&m); }
     if (g_listen_sock != INVALID_SOCKET) closesocket(g_listen_sock);
