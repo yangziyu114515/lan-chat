@@ -234,18 +234,10 @@ map<string, UploadSession> g_uploads;
 map<string, bool> g_ai_stop;
 mutex g_ai_stop_mutex;
 
-// 已移除内置 AI 密钥：公开仓库不存放任何 API Key。
-// 如需启用 AI，请在 server_config.ini 配置 ai_key，或在此填入你自己的 XOR 密文并把 AI_KEY_LEN 改为对应长度。
 const unsigned char AI_KEY_ENC[] = { 0 };
 const int AI_KEY_LEN = 0;
 const unsigned char AI_KEY_XOR = 0x5A;
 string g_ai_api_key = "";
-string g_bocha_key = "";
-
-// 已移除内置博查搜索密钥：启用联网搜索请在 server_config.ini 配置 bocha_key，或在此填入自己的密文。
-const unsigned char BOCHA_KEY_ENC[] = { 0 };
-
-const int BOCHA_KEY_LEN = 0;
 string g_ai_model = "deepseek-chat";
 string g_admin_nick = "123";
 
@@ -256,11 +248,6 @@ string g_ai_system =
     "1. For news or current events, MUST use web_search. "
     "2. Use plain text for explanations. When you show code, wrap it in a ``` fenced block with the language tag (for example ```cpp). Do not use bold, italic, headings or other markdown outside code blocks; no emojis. "
     "3. Reply in the same language as the user.";
-
-void decrypt_bocha_key() {
-    g_bocha_key.clear();
-    for (int i = 0; i < BOCHA_KEY_LEN; i++) g_bocha_key += (char)(BOCHA_KEY_ENC[i] ^ AI_KEY_XOR);
-}
 
 void decrypt_ai_key() {
     g_ai_api_key.clear();
@@ -1160,35 +1147,34 @@ string http_get_https(const string& host, const string& path) {
     return result;
 }
 
-// 博查 Web Search（主搜索源）
-string fetch_bocha_snippets(const string& query_utf8, int& out_count) {
+// DeepSeek 网页搜索（主搜索源，复用 DeepSeek API Key）
+string fetch_deepseek_snippets(const string& query_utf8, int& out_count) {
     out_count = 0;
-    if (g_bocha_key.empty() || query_utf8.empty()) return "";
-    string body = "{\"query\":\"" + json_escape(query_utf8) + "\",\"count\":8,\"summary\":true}";
-    string resp = http_post("api.bochaai.com", "/v1/web-search", body, "application/json", "Bearer " + g_bocha_key);
+    if (g_ai_api_key.empty() || query_utf8.empty()) return "";
+    string body = "{\"query\":\"" + json_escape(query_utf8) + "\",\"count\":8,\"need_content\":false}";
+    string resp = http_post("api.deepseek.com", "/v1/tools/search", body, "application/json", "Bearer " + g_ai_api_key);
     if (resp.empty()) return "";
-    if (resp.find("\"code\":200") == string::npos && resp.find("\"code\": 200") == string::npos) return "";
+    size_t p = resp.find("\"results\"");
+    if (p == string::npos) return "";
 
     string out; int idx = 0;
-    size_t p = 0;
     while (idx < 8) {
-        size_t np = resp.find("\"name\":\"", p);
+        size_t np = resp.find("\"title\"", p);
         if (np == string::npos) break;
-        size_t next = resp.find("\"name\":\"", np + 1);
+        size_t next = resp.find("\"title\"", np + 1);
         if (next == string::npos) next = resp.length();
-        string name = trim_str(json_get_string(resp, "name", np));
+        string title = trim_str(json_get_string(resp, "title", np));
+        string url;
+        size_t up = resp.find("\"url\"", np);
+        if (up != string::npos && up < next) url = trim_str(json_get_string(resp, "url", up));
         string snip;
-        size_t sp = resp.find("\"snippet\":\"", np);
-        if (sp != string::npos && sp < next) snip = json_get_string(resp, "snippet", sp);
-        if (snip.empty()) {
-            size_t mp = resp.find("\"summary\":\"", np);
-            if (mp != string::npos && mp < next) snip = json_get_string(resp, "summary", mp);
-        }
-        snip = trim_str(snip);
+        size_t sp = resp.find("\"snippet\"", np);
+        if (sp != string::npos && sp < next) snip = trim_str(json_get_string(resp, "snippet", sp));
         if (snip.length() > 300) snip = snip.substr(0, 300) + "...";
-        if (!name.empty() || !snip.empty()) {
+        if (!title.empty() || !snip.empty()) {
             idx++;
-            out += to_string(idx) + ". " + name + " | " + snip + "\n";
+            out += to_string(idx) + ". " + title + " | " + snip + "\n";
+            if (!url.empty()) out += "   来源: " + url + "\n";
         }
         p = next;
     }
@@ -1293,8 +1279,8 @@ string tool_calculate(const string& expr) {
 string tool_web_search(const string& query) {
     if (query.empty()) return "搜索关键词为空";
     int cnt = 0;
-    string snippets = fetch_bocha_snippets(query, cnt);
-    string source = "博查";
+    string snippets = fetch_deepseek_snippets(query, cnt);
+    string source = "DeepSeek";
     if (cnt == 0) {
         snippets = fetch_search_snippets(query, cnt);
         source = "必应";
@@ -1584,8 +1570,8 @@ void add_group_message(const string& sender, const string& content, bool is_self
 // Everything lives in this .cpp on purpose: no extra translation unit.
 // Reuses the dynamic WinHTTP pointers loaded by load_winhttp_srv().
 // Config file: server_config.ini next to the exe.
-//   supabase_url_1 = https://your-proxy.example.com/api/supabase/chat
-//   supabase_url_2 = https://your-project-ref.supabase.co
+//   supabase_url_1 = https://novel-site-lo5.pages.dev/api/supabase/chat
+//   supabase_url_2 = https://mxlogajxixgmgqddyirm.supabase.co
 //   supabase_apikey = sb_publishable_...
 //   supabase_client_token = <x-client token>
 // Remember: the client machine cannot reach *.supabase.co, so url_1 (proxy) matters.
@@ -3165,7 +3151,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int nS) {
     }
     load_winhttp_srv(); sb_init(); EnableDPIAware(); SetConsoleOutputCP(936); SetConsoleCP(936);
     INITCOMMONCONTROLSEX icex; icex.dwSize = sizeof(icex); icex.dwICC = ICC_STANDARD_CLASSES; InitCommonControlsEx(&icex);
-    srand((unsigned int)time(0)); decrypt_ai_key(); decrypt_bocha_key();
+    srand((unsigned int)time(0)); decrypt_ai_key();
     WNDCLASSA wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = "SrvV883";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = CreateSolidBrush(COLOR_BG); RegisterClassA(&wc);
     g_hwnd = CreateWindowExA(0, "SrvV883", ("局域网聊天服务器 v" MY_VERSION), WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 900, NULL, NULL, hi, NULL);
