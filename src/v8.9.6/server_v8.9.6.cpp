@@ -234,12 +234,15 @@ map<string, UploadSession> g_uploads;
 map<string, bool> g_ai_stop;
 mutex g_ai_stop_mutex;
 
+// 已移除内置 AI 密钥：公开仓库不存放任何 API Key。
+// 如需启用 AI，请在 server_config.ini 配置 ai_key，或在此填入你自己的 XOR 密文并把 AI_KEY_LEN 改为对应长度。
 const unsigned char AI_KEY_ENC[] = { 0 };
 const int AI_KEY_LEN = 0;
 const unsigned char AI_KEY_XOR = 0x5A;
 string g_ai_api_key = "";
 string g_bocha_key = "";
 
+// 已移除内置博查搜索密钥：启用联网搜索请在 server_config.ini 配置 bocha_key，或在此填入自己的密文。
 const unsigned char BOCHA_KEY_ENC[] = { 0 };
 
 const int BOCHA_KEY_LEN = 0;
@@ -251,7 +254,7 @@ string g_ai_system =
     "You have these tools: get_current_time, get_online_users, get_room_list, calculate, web_search. "
     "IMPORTANT RULES: "
     "1. For news or current events, MUST use web_search. "
-    "2. Use plain text only. Do not use markdown, emojis, or any special formatting characters. "
+    "2. Use plain text for explanations. When you show code, wrap it in a ``` fenced block with the language tag (for example ```cpp). Do not use bold, italic, headings or other markdown outside code blocks; no emojis. "
     "3. Reply in the same language as the user.";
 
 void decrypt_bocha_key() {
@@ -1399,7 +1402,7 @@ string ask_ai_with_context(const string& question, const string& nick, SOCKET re
                 }
                 messages += ",{\"role\":\"user\",\"content\":\"" + json_escape(q_utf8) + "\"}";
                 messages += ",{\"role\":\"assistant\",\"content\":\"I called a tool.\"}";
-                messages += ",{\"role\":\"user\",\"content\":\"Function " + func_name + " returned: " + json_escape(tool_result_utf8) + " Now answer the user's question in plain text, without brackets.\"}";
+                messages += ",{\"role\":\"user\",\"content\":\"Function " + func_name + " returned: " + json_escape(tool_result_utf8) + " Now answer the user's question in plain text; if you show code, wrap it in a fenced code block with the language tag.\"}";
                 messages += "]";
                 continue;
             }
