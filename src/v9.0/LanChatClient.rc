@@ -12,11 +12,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "LanChat Studio"
-            VALUE "FileDescription", "LanChat Client"
+            VALUE "CompanyName", "杨子"
+            VALUE "FileDescription", "LAN CHAT 客户端"
             VALUE "FileVersion", "9.0.0.0"
             VALUE "InternalName", "LanChatClient"
-            VALUE "LegalCopyright", "Copyright (c) 2026"
+            VALUE "LegalCopyright", "Copyright (c) 2026 杨子"
             VALUE "OriginalFilename", "LanChatClient.exe"
             VALUE "ProductName", "LAN CHAT"
             VALUE "ProductVersion", "9.0.0.0"
