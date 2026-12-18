@@ -796,6 +796,7 @@ struct WolfRoleState {
     int* cfg;
     HWND chk[7];
     HWND err;
+    int result;
 };
 static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     WolfRoleState* st = (WolfRoleState*)GetWindowLongPtrA(h, GWLP_USERDATA);
@@ -886,8 +887,10 @@ static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             for (int i = 0; i < 7; i++) st->cfg[i] = v[i];
+            st->result = IDOK;
             DestroyWindow(h);
         } else if (id == IDCANCEL) {
+            st->result = IDCANCEL;
             DestroyWindow(h);
         }
         return 0;
@@ -899,7 +902,6 @@ static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
-        if (st) delete st;
         SetWindowLongPtrA(h, GWLP_USERDATA, 0);
         return 0;
     }
@@ -924,8 +926,8 @@ static int wolf_role_dialog(HWND owner, int nplayers, int cfg[7]) {
     } else { sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2; sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2; }
     if (sx < 0) sx = 0; if (sy < 0) sy = 0;
     WolfRoleState* st = new WolfRoleState();
-    st->nplayers = nplayers; st->cfg = cfg;
-    HWND h = CreateWindowExA(WS_EX_TOOLWINDOW, "LcWolfRoleV900", "选择狼人杀角色",
+    st->nplayers = nplayers; st->cfg = cfg; st->result = IDCANCEL;
+    HWND h = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "LcWolfRoleV900", "选择狼人杀角色",
                              WS_POPUP | WS_CLIPCHILDREN, sx, sy, W, H, owner, NULL, GetModuleHandleA(NULL), st);
     if (!h) { delete st; return IDCANCEL; }
     HRGN rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, SC(16), SC(16));
@@ -942,6 +944,7 @@ static int wolf_role_dialog(HWND owner, int nplayers, int cfg[7]) {
         if (r <= 0) break;
         TranslateMessage(&msg); DispatchMessageA(&msg);
     }
+    if (st) { result = st->result; delete st; }
     if (od && owner && IsWindow(owner)) { EnableWindow(owner, TRUE); SetForegroundWindow(owner); }
     return result;
 }
@@ -6970,6 +6973,10 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 // 狼人杀等待开局：房主先弹角色自选窗；结束后「再来一局」复用上次配置
                 if (g_game_type == 1 && g_game_owner == my_nickname && g_game_phase == 0) {
                     int n = (int)g_game_rows.size();
+                    if (n < 5) {
+                        MessageBoxA(g_game_wnd, "狼人杀至少需要 5 名玩家（含 AI）。\n请先点「加 AI」补到 5 人以上，再点开始。", "无法开始狼人杀", MB_OK | MB_ICONINFORMATION);
+                        return 0;
+                    }
                     int cfg[7] = { 1, (n >= 7) ? 1 : 0, 1, 1, (n >= 6) ? 1 : 0, (n >= 7) ? 1 : 0, (n >= 9) ? 1 : 0 };
                     if (wolf_role_dialog(g_game_wnd, n, cfg) == IDOK) {
                         for (int k = 0; k < 7; k++) g_game_wolf_cfg[k] = cfg[k];
