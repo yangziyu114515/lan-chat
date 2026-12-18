@@ -789,6 +789,162 @@ int notice(HWND owner, const char* title, const char* text, int kind) {
     }
     return result;
 }
+
+// ============ 狼人杀开局角色自选弹窗（房主点开始时弹出） ============
+struct WolfRoleState {
+    int nplayers;
+    int* cfg;
+    HWND chk[7];
+    HWND err;
+};
+static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    WolfRoleState* st = (WolfRoleState*)GetWindowLongPtrA(h, GWLP_USERDATA);
+    switch (m) {
+    case WM_CREATE: {
+        CREATESTRUCTA* cs = (CREATESTRUCTA*)lp;
+        st = (WolfRoleState*)cs->lpCreateParams;
+        SetWindowLongPtrA(h, GWLP_USERDATA, (LONG_PTR)st);
+        const char* names[7] = { "狼人（基础阵营，必选）", "狼王（出局可开枪）", "预言家（每晚查验一人）",
+                                 "女巫（解药/毒药各一瓶）", "猎人（出局可开枪）", "守卫（每晚守护一人）", "白痴（被投翻牌免死）" };
+        int W = SC(460), x = SC(24), y = SC(64), cw = W - SC(48), ch = SC(34);
+        for (int i = 0; i < 7; i++) {
+            DWORD style = WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX;
+            if (i == 0) style |= WS_DISABLED;  // 狼人固定
+            st->chk[i] = CreateWindowExA(0, "BUTTON", names[i], style, x, y + i * ch, cw, ch,
+                                         h, (HMENU)(INT_PTR)(3400 + i), GetModuleHandleA(NULL), NULL);
+            if (i == 0) SendMessageA(st->chk[i], BM_SETCHECK, BST_CHECKED, 0);
+            else SendMessageA(st->chk[i], BM_SETCHECK, st->cfg[i] ? BST_CHECKED : BST_UNCHECKED, 0);
+        }
+        st->err = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                  x, y + 7 * ch + SC(2), cw, SC(20), h, (HMENU)3410, GetModuleHandleA(NULL), NULL);
+        int btnW = SC(118), btnH = SC(38), gap = SC(12), right = SC(22);
+        int btnY = SC(430) - SC(14) - btnH;
+        CreateWindowExA(0, "BUTTON", "确定开局", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                        W - right - btnW, btnY, btnW, btnH, h, (HMENU)(INT_PTR)IDOK, GetModuleHandleA(NULL), NULL);
+        CreateWindowExA(0, "BUTTON", "取消", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                        W - right - btnW - gap - btnW, btnY, btnW, btnH, h, (HMENU)(INT_PTR)IDCANCEL, GetModuleHandleA(NULL), NULL);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLORSTATIC: {
+        HDC hdc = (HDC)wp;
+        SetBkMode(hdc, TRANSPARENT);
+        if (m == WM_CTLCOLORSTATIC && GetDlgCtrlID((HWND)lp) == 3410) SetTextColor(hdc, RGB(232, 96, 96));
+        else SetTextColor(hdc, g_themes_full[current_theme].normal_fg);
+        static HBRUSH s_bg = NULL;
+        if (!s_bg) s_bg = CreateSolidBrush(g_themes_full[current_theme].panel_bg);
+        return (LRESULT)s_bg;
+    }
+    case WM_PAINT: {
+        if (!st) return 0;
+        PAINTSTRUCT ps; HDC hdc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc); int W = rc.right, H = rc.bottom;
+        COLORREF card = g_themes_full[current_theme].panel_bg;
+        draw_round_rect(hdc, 0, 0, W, H, SC(16), card, input_well_border(), true);
+        int th = SC(46);
+        draw_round_rect(hdc, 0, 0, W, th, SC(16), RGB(45, 104, 235), CLR_INVALID, true);
+        { HBRUSH hb = CreateSolidBrush(RGB(45, 104, 235)); RECT r2 = { 0, th - SC(16), W, th }; FillRect(hdc, &r2, hb); DeleteObject(hb); }
+        HFONT of = (HFONT)SelectObject(hdc, g_title_font ? g_title_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(hdc, RGB(255, 255, 255)); SetBkMode(hdc, TRANSPARENT);
+        RECT tr = { SC(22), 0, W - SC(22), th };
+        DrawTextA(hdc, "选择本局角色（不设平民）", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
+        HFONT bf = (HFONT)SelectObject(hdc, g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(hdc, g_themes_full[current_theme].status_fg);
+        RECT hr = { SC(24), th + SC(8), W - SC(48), SC(20) };
+        DrawTextA(hdc, "勾选要启用的神职；剩余玩家全部作为狼人，神职不能多于人数-1。", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, bf);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_DRAWITEM: {
+        DRAWITEMSTRUCT* d = (DRAWITEMSTRUCT*)lp;
+        if (!d || (d->CtlID != IDOK && d->CtlID != IDCANCEL)) return 0;
+        bool pressed = (d->itemState & ODS_SELECTED) != 0;
+        RECT r = d->rcItem; int bw = r.right - r.left, bh = r.bottom - r.top;
+        bool primary = (d->CtlID == IDOK);
+        COLORREF bg, bd, tx;
+        if (primary) { bg = pressed ? RGB(29, 78, 216) : RGB(45, 104, 235); bd = bg; tx = RGB(255, 255, 255); }
+        else { bg = pressed ? input_well_border() : input_well_color(); bd = input_well_border(); tx = g_themes_full[current_theme].normal_fg; }
+        draw_round_rect(d->hDC, r.left, r.top, bw, bh, SC(10), bg, bd, true);
+        HFONT of = (HFONT)SelectObject(d->hDC, g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(d->hDC, tx); SetBkMode(d->hDC, TRANSPARENT);
+        const char* lab = primary ? "确定开局" : "取消";
+        DrawTextA(d->hDC, lab, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(d->hDC, of);
+        return 0;
+    }
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id == IDOK) {
+            int v[7] = { 0 };
+            for (int i = 0; i < 7; i++) v[i] = (SendMessageA(st->chk[i], BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
+            int gods = v[2] + v[3] + v[4] + v[5] + v[6];
+            if (gods >= st->nplayers) {
+                SetWindowTextA(st->err, "神职数量不能达到或超过人数，至少留 1 个狼人。");
+                return 0;
+            }
+            for (int i = 0; i < 7; i++) st->cfg[i] = v[i];
+            DestroyWindow(h);
+        } else if (id == IDCANCEL) {
+            DestroyWindow(h);
+        }
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) { DestroyWindow(h); return 0; }
+        return 0;
+    case WM_CLOSE:
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY:
+        if (st) delete st;
+        SetWindowLongPtrA(h, GWLP_USERDATA, 0);
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+// 模态弹出角色选择；返回 IDOK/IDCANCEL，cfg 为 7 个 0/1（狼,狼王,预,女,猎,守,白）
+static int wolf_role_dialog(HWND owner, int nplayers, int cfg[7]) {
+    static bool cls = false;
+    if (!cls) {
+        WNDCLASSA wc = {};
+        wc.lpfnWndProc = WolfRoleDlgProc; wc.hInstance = GetModuleHandleA(NULL);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = NULL;
+        wc.lpszClassName = "LcWolfRoleV900";
+        RegisterClassA(&wc); cls = true;
+    }
+    int W = SC(460), H = SC(430);
+    int sx, sy;
+    if (owner && IsWindow(owner)) {
+        RECT orc; GetWindowRect(owner, &orc);
+        sx = orc.left + ((orc.right - orc.left) - W) / 2;
+        sy = orc.top + ((orc.bottom - orc.top) - H) / 2;
+    } else { sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2; sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2; }
+    if (sx < 0) sx = 0; if (sy < 0) sy = 0;
+    WolfRoleState* st = new WolfRoleState();
+    st->nplayers = nplayers; st->cfg = cfg;
+    HWND h = CreateWindowExA(WS_EX_TOOLWINDOW, "LcWolfRoleV900", "选择狼人杀角色",
+                             WS_POPUP | WS_CLIPCHILDREN, sx, sy, W, H, owner, NULL, GetModuleHandleA(NULL), st);
+    if (!h) { delete st; return IDCANCEL; }
+    HRGN rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, SC(16), SC(16));
+    SetWindowRgn(h, rgn, TRUE);
+    bool od = false;
+    if (owner && IsWindowEnabled(owner) && GetWindowThreadProcessId(owner, NULL) == GetCurrentThreadId()) {
+        EnableWindow(owner, FALSE); od = true;
+    }
+    ShowWindow(h, SW_SHOW); UpdateWindow(h);
+    int result = IDCANCEL;
+    MSG msg;
+    while (IsWindow(h)) {
+        BOOL r = GetMessageA(&msg, NULL, 0, 0);
+        if (r <= 0) break;
+        TranslateMessage(&msg); DispatchMessageA(&msg);
+    }
+    if (od && owner && IsWindow(owner)) { EnableWindow(owner, TRUE); SetForegroundWindow(owner); }
+    return result;
+}
 // ============ 自动更新与下载重启 ============
 struct UpdateInfo { bool has_update; string version, url, changelog; };
 string json_get_str(const string& json, const string& key, size_t start = 0) {
@@ -3152,16 +3308,23 @@ int g_game_view = 0;
 int g_game_room_id = 0, g_game_type = 0, g_game_phase = 0, g_game_round = 0, g_game_turn = 0, g_game_max = 8;
 bool g_game_started = false;
 string g_game_owner, g_game_myword, g_game_myrole;
+string g_game_shot_for;   // 等待开枪的玩家昵称（等于自己时点击玩家发 GAME_SHOT）
+int g_game_wolf_cfg[7] = { 1, 1, 1, 1, 1, 1, 0 };  // 狼人杀开局角色配置：狼,狼王,预,女,猎,守,白
 vector<GameRow> g_game_rows;
 vector<string> g_game_hall;
 vector<string> g_game_logs;
 vector<string> g_game_who;          // 邀请候选（服务器上还没进房间的人）
 int g_game_who_on = 0;              // 邀请面板是否展开
 int g_game_who_hover = -1;
+int g_game_invite_hover = 0;         // 邀请面板内「邀请」按钮悬停
 float g_game_anim = 0.0f, g_game_vfade = 1.0f;
+float g_game_open_p = 1.0f;          // 打开游戏空间的开场幕布动画进度 0→1
+float g_game_room_p = 1.0f;          // 进入房间的面板滑入/冲击波进度 0→1
 int g_game_hover = -1, g_game_log_scroll = 0;
 HWND g_game_edit = NULL;
 WNDPROC g_game_edit_old = NULL;
+HWND g_game_invite_edit = NULL;      // 邀请浮层里的手动昵称输入框
+WNDPROC g_game_invite_edit_old = NULL;
 void game_open();
 void game_close();
 void game_on_server_msg(const string& msg);
@@ -6149,6 +6312,10 @@ static void gg_txt(HDC dc, const string& s, RECT r, COLORREF c, HFONT f, UINT fm
     if (of) SelectObject(dc, of);
 }
 
+// 转场缓动：easeOutCubic 用于缩放/展开，easeOutBack 用于卡片弹入
+static float gg_ease_out_cubic(float p) { if (p <= 0.0f) return 0.0f; if (p >= 1.0f) return 1.0f; float q = 1.0f - p; return 1.0f - q * q * q; }
+static float gg_ease_out_back(float p) { if (p <= 0.0f) return 0.0f; if (p >= 1.0f) return 1.0f; float c1 = 1.70158f, c3 = c1 + 1.0f, q = p - 1.0f; return 1.0f + c3 * q * q * q + c1 * q * q; }
+
 static void gg_layout(int W, int H) {
     int hd = SC(46), pad = SC(22), i;
     g_gg_close = { W - SC(44), 0, W, hd };
@@ -6175,6 +6342,19 @@ static void gg_layout(int W, int H) {
     }
 }
 
+// 邀请浮层几何：面板、手动输入框、邀请按钮、候选首行 y、候选行数（绘制与点击共用）
+static void gg_who_geom(int W, int H, RECT& pr, RECT& ie, RECT& ib, int& ry0, int& rows) {
+    int cnt = (int)g_game_who.size();
+    rows = cnt < 1 ? 1 : (cnt > 8 ? 8 : cnt);
+    int pw = SC(360);
+    int phh = SC(42) + SC(34) + SC(10) + (cnt > 0 ? rows * SC(32) : SC(58)) + SC(12);
+    pr = { (W - pw) / 2, (H - phh) / 2, (W + pw) / 2, (H + phh) / 2 };
+    int iy = pr.top + SC(42);
+    ie = { pr.left + SC(12), iy, pr.right - SC(12) - SC(78), iy + SC(34) };
+    ib = { ie.right + SC(8), iy, pr.right - SC(12), iy + SC(34) };
+    ry0 = iy + SC(44);
+}
+
 static void gg_paint(HWND hwnd, HDC hdc0) {
     RECT rc; GetClientRect(hwnd, &rc);
     int W = rc.right, H = rc.bottom;
@@ -6186,26 +6366,37 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
     ThemeFull& t = g_themes_full[current_theme];
     HBRUSH bgb = CreateSolidBrush(t.bg); FillRect(dc, &rc, bgb); DeleteObject(bgb);
     int hd = SC(46), pad = SC(22);
-    int ady = (int)((1.0f - g_game_vfade) * SC(16));
     HFONT hf = g_font, ht = (g_title_font ? g_title_font : g_font), hs = (g_small_font ? g_small_font : g_font);
 
-    int seg = W / 3;
+    float open_e = gg_ease_out_cubic(g_game_open_p);
+    int barW = (int)(W * open_e), barX = (W - barW) / 2, seg = barW / 3;
     for (int i = 0; i < 3; i++) {
-        RECT s = { i * seg, 0, (i == 2 ? W : (i + 1) * seg), SC(3) };
+        RECT s = { barX + i * seg, 0, barX + (i == 2 ? barW : (i + 1) * seg), SC(3) };
         HBRUSH b = CreateSolidBrush(gg_accent(i + 1)); FillRect(dc, &s, b); DeleteObject(b);
     }
-    RECT trc = { pad, 0, g_gg_close.left - SC(8), hd };
+    RECT trc = { pad - (int)((1.0f - open_e) * SC(12)), 0, g_gg_close.left - SC(8), hd };
     gg_txt(dc, "游戏空间", trc, t.titlebar_fg, ht, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     if (g_game_hover == 1) { HBRUSH b = CreateSolidBrush(RGB(196, 62, 62)); FillRect(dc, &g_gg_close, b); DeleteObject(b); }
     gg_txt(dc, "X", g_gg_close, (g_game_hover == 1 ? RGB(255, 255, 255) : t.status_fg), hf,
            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     if (g_game_view == 0) {
+        int hallDy = (int)((1.0f - open_e) * SC(18));
+        g_gg_hall.top += hallDy; g_gg_hall.bottom += hallDy;
         RECT sub = { pad, hd + SC(8), W - pad, hd + SC(40) };
         gg_txt(dc, "挑一个玩法，拉服务器里的人一起玩，也可以塞几个 AI 玩家进去", sub, t.status_fg, hs,
                DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         for (int i = 0; i < 3; i++) {
-            RECT crd = g_gg_card[i]; crd.top += ady; crd.bottom += ady;
+            // 三张卡片在幕布掀开后依次弹入：延迟 + 缩放 + 上滑
+            float cp = (g_game_open_p - 0.50f - i * 0.08f) / 0.35f;
+            if (cp < 0.0f) cp = 0.0f; if (cp > 1.0f) cp = 1.0f;
+            float ce = gg_ease_out_back(cp);
+            RECT crd = g_gg_card[i];
+            int ccx = (crd.left + crd.right) / 2, ccy = (crd.top + crd.bottom) / 2;
+            float csc = 0.90f + 0.10f * ce;
+            int chw = (int)((crd.right - crd.left) / 2 * csc), chh = (int)((crd.bottom - crd.top) / 2 * csc);
+            int cdy = (int)((1.0f - ce) * SC(26));
+            crd = { ccx - chw, ccy - chh + cdy, ccx + chw, ccy + chh + cdy };
             bool hv = (g_game_hover == 10 + i);
             COLORREF acc = gg_accent(i + 1);
             gg_round_r(dc, crd, SC(12), hv ? t.panel_bg : t.edit_bg, hv ? acc : t.status_bg);
@@ -6252,7 +6443,58 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
                 ry += rh;
             }
         }
+        // 开场 splash 幕布：中心 Logo 弹入 + 扩散光环 + 扫光，随后幕布上掀露出大厅
+        if (g_game_open_p < 1.0f) {
+            float lift = (g_game_open_p < 0.55f) ? 0.0f : gg_ease_out_cubic((g_game_open_p - 0.55f) / 0.45f);
+            int curtainTop = (int)(-lift * H);
+            RECT curtain = { 0, curtainTop, W, H + curtainTop };
+            HBRUSH cb = CreateSolidBrush(t.bg); FillRect(dc, &curtain, cb); DeleteObject(cb);
+            for (int i = 0; i < 3; i++) {
+                RECT cs = { i * (W / 3), curtainTop, (i == 2 ? W : (i + 1) * (W / 3)), curtainTop + SC(4) };
+                HBRUSH cb2 = CreateSolidBrush(gg_accent(i + 1)); FillRect(dc, &cs, cb2); DeleteObject(cb2);
+            }
+            int ccx = W / 2, ccy = H / 2 + curtainTop;
+            COLORREF acc = gg_accent(1);
+            float ringP = gg_ease_out_cubic(g_game_open_p / 0.55f);
+            if (ringP > 0.0f) {
+                for (int ri = 0; ri < 2; ri++) {
+                    int rr = (int)(SC(150) * ringP) - ri * SC(26);
+                    if (rr > SC(4)) {
+                        HPEN pen = CreatePen(PS_SOLID, SC(4), acc);
+                        HPEN oldPen = (HPEN)SelectObject(dc, pen);
+                        HBRUSH oldBr = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
+                        Ellipse(dc, ccx - rr, ccy - SC(34) - rr, ccx + rr, ccy - SC(34) + rr);
+                        SelectObject(dc, oldPen); SelectObject(dc, oldBr); DeleteObject(pen);
+                    }
+                }
+            }
+            static HICON s_splash_icon = NULL;
+            if (!s_splash_icon) s_splash_icon = (HICON)LoadImageA(GetModuleHandleA(NULL), MAKEINTRESOURCEA(1), IMAGE_ICON, SC(96), SC(96), LR_DEFAULTCOLOR);
+            float logoP = gg_ease_out_back(g_game_open_p / 0.5f);
+            int ls = (int)(SC(96) * (0.6f + 0.4f * logoP));
+            if (s_splash_icon && ls > 4) DrawIconEx(dc, ccx - ls / 2, ccy - SC(72) - ls / 2, s_splash_icon, ls, ls, 0, NULL, DI_NORMAL);
+            RECT ttr = { 0, ccy + SC(26), W, ccy + SC(76) };
+            gg_txt(dc, "游戏空间", ttr, acc, ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            RECT str = { 0, ccy + SC(80), W, ccy + SC(108) };
+            gg_txt(dc, "局域网联机 · 狼人杀 / 剧本杀 / 谁是卧底", str, t.status_fg, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (g_game_open_p > 0.08f && g_game_open_p < 0.52f) {
+                float swp = (g_game_open_p - 0.08f) / 0.44f;
+                int bx = (int)(-SC(120) + swp * (W + SC(240)));
+                COLORREF glow = RGB((GetRValue(acc) + 255) / 2, (GetGValue(acc) + 255) / 2, (GetBValue(acc) + 255) / 2);
+                RECT band = { bx, curtainTop, bx + SC(70), H + curtainTop };
+                HBRUSH bb = CreateSolidBrush(glow); FillRect(dc, &band, bb); DeleteObject(bb);
+            }
+        }
     } else {
+        // 进房转场：左玩家列表从左滑入、右日志从右滑入、底部按钮上滑
+        float room_e = gg_ease_out_cubic(g_game_room_p);
+        int slide = (int)((1.0f - room_e) * SC(28));
+        g_gg_players.left -= slide; g_gg_players.right -= slide;
+        g_gg_log.left += slide; g_gg_log.right += slide;
+        for (int bi = 0; bi < g_gg_btnn; bi++) {
+            int bdy = (int)((1.0f - room_e) * SC(22));
+            g_gg_btn[bi].top += bdy; g_gg_btn[bi].bottom += bdy;
+        }
         RECT ib = { pad, hd + SC(2), W - pad, hd + SC(30) };
         gg_txt(dc, string(gg_name(g_game_type)) + "    #" + to_string(g_game_room_id), ib, t.titlebar_fg, ht,
                DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -6281,14 +6523,19 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
         RECT r2 = { W / 2 - SC(20), hd + SC(32), W - pad, hd + SC(64) };
         string tip;
         COLORREF tipc = t.status_fg;
-        if (g_game_phase == 1) {
+        if (!g_game_shot_for.empty() && g_game_shot_for == my_nickname) {
+            tip = "你已出局：点左边存活玩家开枪带走一人，点自己=放弃"; tipc = RGB(230, 90, 90);
+        } else if (g_game_phase == 1) {
             string who = (g_game_turn < (int)g_game_rows.size()) ? g_game_rows[g_game_turn].nick : string("?");
             if (my_turn) { tip = "轮到你发言：在下面输入一句话，回车发送"; tipc = gg_accent(g_game_type); }
             else { tip = "等 " + who + " 发言…"; }
         } else if (g_game_phase == 2) {
             tip = "投票阶段：点左边的玩家投票"; tipc = gg_accent(g_game_type);
         } else if (g_game_phase == 4) {
-            tip = "夜晚：点左边玩家下手，点自己=这夜不动"; tipc = gg_accent(g_game_type);
+            if (g_game_myrole.find("守卫") != string::npos) tip = "夜晚：点左边玩家守护（可点自己守自己）";
+            else if (g_game_myrole.find("猎人") != string::npos || g_game_myrole.find("狼王") != string::npos) tip = "夜晚：你没有行动，等待天亮";
+            else tip = "夜晚：点左边玩家下手，点自己=这夜不动";
+            tipc = gg_accent(g_game_type);
         } else if (g_game_phase == 3) {
             tip = (g_game_owner == my_nickname) ? "本局结束，点「再来一局」开下一把" : "本局结束，等待房主开始下一把";
         } else {
@@ -6367,20 +6614,37 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
         else htxt = "★ 是房主";
         gg_txt(dc, htxt, hint, t.status_fg, hs, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        // 邀请面板：点「邀请」后浮在房间中央，列出服务器上还没进房的人
+        // 进房冲击波：accent 圆环从中心扩散，不遮挡内容
+        if (g_game_room_p < 1.0f) {
+            int cx = W / 2, cy = H / 2, maxR = (W + H) / 2;
+            int rr = (int)(room_e * maxR);
+            if (rr > SC(2)) {
+                HPEN pen = CreatePen(PS_SOLID, SC(5), gg_accent(g_game_type));
+                HPEN oldPen = (HPEN)SelectObject(dc, pen);
+                HBRUSH oldBr = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
+                Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
+                SelectObject(dc, oldPen); SelectObject(dc, oldBr); DeleteObject(pen);
+            }
+        }
+        // 邀请面板：点「邀请」后浮在房间中央，可手动输昵称，也可点候选列表
         if (g_game_who_on) {
-            int cnt = (int)g_game_who.size();
-            int rows = cnt < 1 ? 1 : (cnt > 8 ? 8 : cnt);
-            int pw = SC(320), phh2 = SC(46) + rows * SC(32) + SC(14);
-            RECT pr = { (W - pw) / 2, (H - phh2) / 2, (W + pw) / 2, (H + phh2) / 2 };
+            RECT pr, ie, ib; int ry0, rows;
+            gg_who_geom(W, H, pr, ie, ib, ry0, rows);
             gg_round_r(dc, pr, SC(10), t.bg, gg_accent(g_game_type));
             RECT tr = { pr.left + SC(14), pr.top + SC(6), pr.right - SC(14), pr.top + SC(40) };
             gg_txt(dc, "邀请谁进来？", tr, t.titlebar_fg, ht, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            // 输入行容器（真实 Edit 覆盖在 ie 上，右侧自绘「邀请」按钮）
+            RECT box = { ie.left - SC(2), ie.top - SC(2), ib.right + SC(2), ib.bottom + SC(2) };
+            gg_round_r(dc, box, SC(7), t.edit_bg, t.status_bg);
+            bool ibhv = (g_game_invite_hover == 1);
+            gg_round_r(dc, ib, SC(6), ibhv ? gg_accent(g_game_type) : t.status_bg, ibhv ? gg_accent(g_game_type) : t.status_bg);
+            gg_txt(dc, "邀请", ib, ibhv ? RGB(255, 255, 255) : gg_accent(g_game_type), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            int cnt = (int)g_game_who.size();
             if (cnt == 0) {
-                RECT er = { pr.left + SC(14), pr.top + SC(42), pr.right - SC(14), pr.bottom - SC(8) };
-                gg_txt(dc, "服务器上没有可邀请的人\n让对方先连上服务器再点邀请", er, t.status_fg, hs, DT_LEFT | DT_WORDBREAK);
+                RECT er = { pr.left + SC(14), ry0, pr.right - SC(14), pr.bottom - SC(8) };
+                gg_txt(dc, "可直接在上方输入对方昵称后点「邀请」；\n或让对方先连上服务器，再从下面列表选择。", er, t.status_fg, hs, DT_LEFT | DT_WORDBREAK);
             } else {
-                int ry2 = pr.top + SC(42);
+                int ry2 = ry0;
                 for (int i = 0; i < cnt && i < 8; i++) {
                     RECT rr = { pr.left + SC(10), ry2, pr.right - SC(10), ry2 + SC(30) };
                     if (g_game_who_hover == i) gg_round_r(dc, rr, SC(6), t.edit_bg, t.status_bg);
@@ -6390,6 +6654,12 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
                     ry2 += SC(32);
                 }
             }
+            if (g_game_invite_edit) {
+                MoveWindow(g_game_invite_edit, ie.left + SC(5), ie.top + SC(4), ie.right - ie.left - SC(10), ie.bottom - ie.top - SC(8), TRUE);
+                if (!IsWindowVisible(g_game_invite_edit)) ShowWindow(g_game_invite_edit, SW_SHOW);
+            }
+        } else if (g_game_invite_edit && IsWindowVisible(g_game_invite_edit)) {
+            ShowWindow(g_game_invite_edit, SW_HIDE);
         }
     }
 
@@ -6407,6 +6677,12 @@ static LRESULT CALLBACK GameEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         while (!txt.empty() && (txt.back() == ' ' || txt.back() == '\r' || txt.back() == '\n')) txt.pop_back();
         if (txt.empty()) return 0;
         if (g_game_phase != 1) {
+            // 等待开局：底部输入昵称回车 = 邀请进房（与「邀请」按钮一致）
+            if (g_game_phase == 0 && !txt.empty()) {
+                game_send("[GAME_INVITE]" + txt);
+                SetWindowTextA(h, "");
+                return 0;
+            }
             // 非发言阶段：输入框留着能打字，但回车不发送，只在日志里说清楚现在该干嘛。
             string tip;
             if (g_game_phase == 2) tip = "—— 现在是投票阶段，点左边玩家投票";
@@ -6431,6 +6707,27 @@ static LRESULT CALLBACK GameEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 void game_send(const string& s) { if (connected) send_msg(s); }
 
+// 邀请浮层输入框：回车 = 邀请该昵称并关闭面板
+static LRESULT CALLBACK GameInviteEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_KEYDOWN && w == VK_RETURN) {
+        char buf[256] = { 0 };
+        GetWindowTextA(h, buf, 250);
+        string who = buf;
+        while (!who.empty() && (who.back() == ' ' || who.back() == '\r' || who.back() == '\n')) who.pop_back();
+        if (!who.empty()) {
+            game_send("[GAME_INVITE]" + who);
+            SetWindowTextA(h, "");
+            g_game_who_on = 0;
+            g_game_invite_hover = 0;
+            if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
+            if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
+        }
+        return 0;
+    }
+    if (m == WM_CHAR && (w == '\r' || w == '\n')) return 0;
+    return CallWindowProcA(g_game_invite_edit_old, h, m, w, l);
+}
+
 // 清掉本地房间态。退房、关窗、进新房都走这里，避免各处漏清导致界面挂旧数据。
 void game_reset_room_state() {
     g_game_room_id = 0;
@@ -6443,8 +6740,12 @@ void game_reset_room_state() {
     g_game_phase = 0;
     g_game_myword.clear();
     g_game_myrole.clear();
+    g_game_shot_for.clear();
     g_game_who_on = 0;
+    g_game_who_hover = -1;
+    g_game_invite_hover = 0;
     g_game_who.clear();
+    if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
 }
 
 // 进房间统一入口：已在别的房间先退，再发 JOIN。邀请条点击、大厅点行、接受邀请都走这里。
@@ -6471,6 +6772,7 @@ void game_close() {
     g_game_view = 0;
     KillTimer(g_game_wnd, 1);
     if (g_game_edit) { DestroyWindow(g_game_edit); g_game_edit = NULL; }
+    if (g_game_invite_edit) { DestroyWindow(g_game_invite_edit); g_game_invite_edit = NULL; }
     DestroyWindow(g_game_wnd);
     g_game_wnd = NULL;
 }
@@ -6485,7 +6787,23 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_game_edit_old = (WNDPROC)SetWindowLongPtrA(g_game_edit, GWLP_WNDPROC, (LONG_PTR)GameEditProc);
             ShowWindow(g_game_edit, SW_HIDE);
         }
+        g_game_invite_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd,
+                                             (HMENU)9002, GetModuleHandleA(NULL), NULL);
+        if (g_game_invite_edit) {
+            SendMessageA(g_game_invite_edit, WM_SETFONT, (WPARAM)(g_font ? g_font : GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+            g_game_invite_edit_old = (WNDPROC)SetWindowLongPtrA(g_game_invite_edit, GWLP_WNDPROC, (LONG_PTR)GameInviteEditProc);
+            ShowWindow(g_game_invite_edit, SW_HIDE);
+        }
         return 0;
+    }
+    case WM_CTLCOLOREDIT: {
+        HDC hdc = (HDC)wp;
+        ThemeFull& te = g_themes_full[current_theme];
+        SetTextColor(hdc, te.edit_fg);
+        SetBkColor(hdc, te.edit_bg);
+        static HBRUSH s_game_edit_bg = NULL;
+        if (!s_game_edit_bg) s_game_edit_bg = CreateSolidBrush(te.edit_bg);
+        return (LRESULT)s_game_edit_bg;
     }
     case WM_SIZE: return 0;
     case WM_ERASEBKGND: return 1;
@@ -6498,14 +6816,21 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER: {
         if (wp != 1) break;
         bool need = false;
+        // 窗口固定铺满，只用整窗 alpha 淡入；不逐帧 SetWindowPos 改尺寸，避免分层窗口缩放卡顿
         if (g_game_anim < 1.0f) {
             g_game_anim += 0.085f; if (g_game_anim > 1.0f) g_game_anim = 1.0f;
             SetLayeredWindowAttributes(hwnd, 0, (BYTE)(120 + 135 * g_game_anim), LWA_ALPHA);
             need = true;
         } else {
-            // 应邀进房时 [GAME_ENTER] 会把 anim 直接置 1，若不在这里兜底，
-            // 窗口会停在打开时的 120 透明度，整窗半透明叠在主界面上。
             SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        }
+        if (g_game_open_p < 1.0f) {
+            g_game_open_p += 0.035f; if (g_game_open_p > 1.0f) g_game_open_p = 1.0f;
+            need = true;
+        }
+        if (g_game_room_p < 1.0f) {
+            g_game_room_p += 0.085f; if (g_game_room_p > 1.0f) g_game_room_p = 1.0f;
+            need = true;
         }
         if (g_game_vfade < 1.0f) {
             g_game_vfade += 0.17f; if (g_game_vfade > 1.0f) g_game_vfade = 1.0f;
@@ -6531,17 +6856,20 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         for (int i = 0; i < g_gg_btnn; i++) if (PtInRect(&g_gg_btn[i], pt)) hv = 300 + i;
         if (g_game_who_on) {
             RECT rc2; GetClientRect(hwnd, &rc2);
+            RECT pr, ie, ib; int ry0, rows;
+            gg_who_geom(rc2.right, rc2.bottom, pr, ie, ib, ry0, rows);
             int cnt = (int)g_game_who.size();
-            int rows = cnt < 1 ? 1 : (cnt > 8 ? 8 : cnt);
-            int pw = SC(320), phh2 = SC(46) + rows * SC(32) + SC(14);
-            RECT pr = { (rc2.right - pw) / 2, (rc2.bottom - phh2) / 2, (rc2.right + pw) / 2, (rc2.bottom + phh2) / 2 };
-            int wh = -1, ry2 = pr.top + SC(42);
+            int wh = -1, ry2 = ry0;
             for (int i = 0; i < cnt && i < 8; i++) {
                 RECT rr = { pr.left + SC(10), ry2, pr.right - SC(10), ry2 + SC(30) };
                 if (PtInRect(&rr, pt)) { wh = i; break; }
                 ry2 += SC(32);
             }
-            if (wh != g_game_who_hover) { g_game_who_hover = wh; InvalidateRect(hwnd, NULL, FALSE); }
+            int ih = PtInRect(&ib, pt) ? 1 : 0;
+            if (wh != g_game_who_hover || ih != g_game_invite_hover) {
+                g_game_who_hover = wh; g_game_invite_hover = ih;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
         }
         if (g_game_view == 1 && PtInRect(&g_gg_players, pt)) {
             int phh = SC(32), py = g_gg_players.top + SC(8);
@@ -6558,6 +6886,9 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_MOUSELEAVE: {
         if (g_game_hover != -1) { g_game_hover = -1; InvalidateRect(hwnd, NULL, FALSE); }
+        if (g_game_who_hover != -1 || g_game_invite_hover) {
+            g_game_who_hover = -1; g_game_invite_hover = 0; InvalidateRect(hwnd, NULL, FALSE);
+        }
         return 0;
     }
     case WM_LBUTTONDOWN: {
@@ -6591,33 +6922,69 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         // 邀请面板优先吃掉点击
         if (g_game_who_on) {
             RECT rc2; GetClientRect(hwnd, &rc2);
-            int W2 = rc2.right, H2 = rc2.bottom;
-            int cnt = (int)g_game_who.size();
-            int rows = cnt < 1 ? 1 : (cnt > 8 ? 8 : cnt);
-            int pw = SC(320), phh2 = SC(46) + rows * SC(32) + SC(14);
-            RECT pr = { (W2 - pw) / 2, (H2 - phh2) / 2, (W2 + pw) / 2, (H2 + phh2) / 2 };
+            RECT pr, ie, ib; int ry0, rows;
+            gg_who_geom(rc2.right, rc2.bottom, pr, ie, ib, ry0, rows);
             if (PtInRect(&pr, pt)) {
-                int ry2 = pr.top + SC(42);
-                for (int i = 0; i < cnt && i < 8; i++) {
+                // 右侧「邀请」按钮：读手动输入框
+                if (PtInRect(&ib, pt)) {
+                    char buf[256] = { 0 };
+                    if (g_game_invite_edit) GetWindowTextA(g_game_invite_edit, buf, 250);
+                    string who = buf;
+                    while (!who.empty() && (who.back() == ' ' || who.back() == '\r' || who.back() == '\n')) who.pop_back();
+                    if (!who.empty()) {
+                        game_send("[GAME_INVITE]" + who);
+                        if (g_game_invite_edit) SetWindowTextA(g_game_invite_edit, "");
+                        g_game_who_on = 0; g_game_invite_hover = 0;
+                        if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
+                        InvalidateRect(hwnd, NULL, FALSE);
+                    } else if (g_game_invite_edit) {
+                        SetFocus(g_game_invite_edit);
+                    }
+                    return 0;
+                }
+                // 候选玩家行：点整行直接邀请
+                int ry2 = ry0;
+                for (int i = 0; i < (int)g_game_who.size() && i < 8; i++) {
                     RECT rr = { pr.left + SC(10), ry2, pr.right - SC(10), ry2 + SC(30) };
                     if (PtInRect(&rr, pt)) {
                         game_send("[GAME_INVITE]" + g_game_who[i]);
-                        g_game_who_on = 0;
+                        g_game_who_on = 0; g_game_invite_hover = 0;
+                        if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
                         InvalidateRect(hwnd, NULL, FALSE);
                         return 0;
                     }
                     ry2 += SC(32);
                 }
+                // 面板内标题/输入框/空白：不关闭（输入框是子窗口，点击由它自己处理）
+                return 0;
             }
-            g_game_who_on = 0;
+            // 点面板外部：关闭
+            g_game_who_on = 0; g_game_invite_hover = 0;
+            if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
         for (int i = 0; i < g_gg_btnn; i++) {
             if (!PtInRect(&g_gg_btn[i], pt)) continue;
             if (i == 0) {
-                // 结束态只有房主能点「再来一局」；非房主按钮已画灰，这里再兜一层
-                if (!(g_game_phase == 3 && g_game_owner != my_nickname)) game_send("[GAME_START]");
+                // 狼人杀等待开局：房主先弹角色自选窗；结束后「再来一局」复用上次配置
+                if (g_game_type == 1 && g_game_owner == my_nickname && g_game_phase == 0) {
+                    int n = (int)g_game_rows.size();
+                    int cfg[7] = { 1, (n >= 7) ? 1 : 0, 1, 1, (n >= 6) ? 1 : 0, (n >= 7) ? 1 : 0, (n >= 9) ? 1 : 0 };
+                    if (wolf_role_dialog(g_game_wnd, n, cfg) == IDOK) {
+                        for (int k = 0; k < 7; k++) g_game_wolf_cfg[k] = cfg[k];
+                        char buf[80];
+                        sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d", cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[6]);
+                        game_send(string("[GAME_START]") + buf);
+                    }
+                } else if (g_game_type == 1 && g_game_owner == my_nickname && g_game_phase == 3) {
+                    char buf[80];
+                    sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d", g_game_wolf_cfg[0], g_game_wolf_cfg[1], g_game_wolf_cfg[2],
+                              g_game_wolf_cfg[3], g_game_wolf_cfg[4], g_game_wolf_cfg[5], g_game_wolf_cfg[6]);
+                    game_send(string("[GAME_START]") + buf);
+                } else if (!(g_game_phase == 3 && g_game_owner != my_nickname)) {
+                    game_send("[GAME_START]");
+                }
             }
             else if (i == 1) game_send("[GAME_ADD_AI]");
             else if (i == 2) {
@@ -6632,19 +6999,23 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             else if (i == 3) {
             game_send("[GAME_QUIT]");
             game_reset_room_state();
-            g_game_view = 0; g_game_vfade = 0.0f;
+            g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f;
             if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
             game_send("[GAME_HALL]");
             SetTimer(hwnd, 1, 16, NULL);
         }
             return 0;
         }
-        if (PtInRect(&g_gg_players, pt) && (g_game_phase == 2 || g_game_phase == 4)) {
+        if (PtInRect(&g_gg_players, pt) && (g_game_phase == 2 || g_game_phase == 4 || (!g_game_shot_for.empty() && g_game_shot_for == my_nickname))) {
             int phh = SC(32), py = g_gg_players.top + SC(8);
             for (size_t i = 0; i < g_game_rows.size(); i++) {
                 RECT row = { g_gg_players.left, py, g_gg_players.right, py + phh };
                 if (PtInRect(&row, pt)) {
-                    if (g_game_phase == 2) {
+                    if (!g_game_shot_for.empty() && g_game_shot_for == my_nickname) {
+                        // 开枪阶段：点存活玩家开枪，点自己（已出局）=放弃
+                        if (g_game_rows[i].alive || g_game_rows[i].nick == my_nickname)
+                            game_send("[GAME_SHOT]" + g_game_rows[i].nick);
+                    } else if (g_game_phase == 2) {
                         if (g_game_rows[i].alive && g_game_rows[i].nick != my_nickname) game_send("[GAME_VOTE]" + g_game_rows[i].nick);
                     } else {
                         game_send("[GAME_ACT]" + g_game_rows[i].nick);
@@ -6691,17 +7062,22 @@ void game_open() {
         if (!RegisterClassExA(&wc)) return;
         g_game_cls = true;
     }
-    int W = SC(920), H = SC(632);
+    // 固定铺满主窗整个窗口区域并置顶（不做窗口尺寸缩放，避免分层窗口逐帧改大小卡顿）；开场用内部幕布动画。
     RECT wr; GetWindowRect(g_hwnd, &wr);
-    int x = wr.left + ((wr.right - wr.left) - W) / 2;
-    int y = wr.top + ((wr.bottom - wr.top) - H) / 2;
-    g_game_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_LAYERED, "GameSpaceV900", "游戏空间",
-                                 WS_POPUP | WS_CLIPCHILDREN, x, y, W, H, g_hwnd, NULL, GetModuleHandleA(NULL), NULL);
+    int TW = wr.right - wr.left, TH = wr.bottom - wr.top, TX = wr.left, TY = wr.top;
+    if (TW < SC(800) || TH < SC(560)) {  // 主窗最小化等异常情况兜底居中
+        TW = SC(920); TH = SC(632);
+        TX = wr.left + ((wr.right - wr.left) - TW) / 2;
+        TY = wr.top + ((wr.bottom - wr.top) - TH) / 2;
+    }
+    g_game_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST, "GameSpaceV900", "游戏空间",
+                                 WS_POPUP | WS_CLIPCHILDREN, TX, TY, TW, TH, g_hwnd, NULL, GetModuleHandleA(NULL), NULL);
     if (!g_game_wnd) return;
-    SetLayeredWindowAttributes(g_game_wnd, 0, 120, LWA_ALPHA);
+    SetLayeredWindowAttributes(g_game_wnd, 0, 0, LWA_ALPHA);  // 初始全透明，由 g_game_anim 淡入
     ShowWindow(g_game_wnd, SW_SHOW);
     SetForegroundWindow(g_game_wnd);
     g_game_anim = 0.0f; g_game_vfade = 1.0f; g_game_view = 0; g_game_hover = -1;
+    g_game_open_p = 0.0f; g_game_room_p = 1.0f;
     SetTimer(g_game_wnd, 1, 16, NULL);
     if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
     game_send("[GAME_HALL]");
@@ -6727,6 +7103,7 @@ void game_on_server_msg(const string& msg) {
             g_game_max = atoi(h[5].c_str());
             g_game_owner = h[6];
             g_game_started = (h[7] == "1");
+            g_game_shot_for = (h.size() >= 10) ? h[9] : string("");
         }
         g_game_rows.clear();
         for (size_t i = 1; i < lines.size(); i++) {
@@ -6739,7 +7116,7 @@ void game_on_server_msg(const string& msg) {
         }
         if (g_game_wnd) {
             if (g_game_view != 1) {
-                g_game_view = 1; g_game_vfade = 0.0f;
+                g_game_view = 1; g_game_vfade = 0.0f; g_game_room_p = 0.0f;
                 SetLayeredWindowAttributes(g_game_wnd, 0, 255, LWA_ALPHA);
                 SetTimer(g_game_wnd, 1, 16, NULL);
             }
@@ -6754,7 +7131,8 @@ void game_on_server_msg(const string& msg) {
                 wstring cue;
                 bool mine = (g_game_phase == 1 && g_game_turn >= 0 && g_game_turn < (int)g_game_rows.size()
                              && g_game_rows[g_game_turn].nick == my_nickname);
-                if (g_game_phase == 0) cue = L"等房主点「开始」，开始后在这里发言";
+                if (!g_game_shot_for.empty() && g_game_shot_for == my_nickname) cue = L"你已出局：点左边玩家开枪，点自己=放弃";
+                else if (g_game_phase == 0) cue = L"输入昵称回车邀请，或点「邀请」选在线玩家；房主可点「开始」";
                 else if (g_game_phase == 1) cue = mine ? L"轮到你了：输入一句话，回车发送" : L"等别人说完就轮到你，可以先想词";
                 else if (g_game_phase == 2) cue = L"投票阶段：点左边玩家投票";
                 else if (g_game_phase == 4) cue = L"夜晚：点左边玩家行动，点自己=不动";
@@ -6790,6 +7168,8 @@ void game_on_server_msg(const string& msg) {
         g_game_who = gg_lines(msg.substr(10));
         g_game_who_on = 1;
         g_game_who_hover = -1;
+        g_game_invite_hover = 0;
+        if (g_game_invite_edit) { ShowWindow(g_game_invite_edit, SW_SHOW); SetFocus(g_game_invite_edit); }
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
         return;
     }
@@ -6798,19 +7178,22 @@ void game_on_server_msg(const string& msg) {
         g_game_logs.clear();
         g_game_myrole.clear();
         g_game_myword.clear();
+        g_game_shot_for.clear();
         g_game_who_on = 0;
+        if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
         g_game_anim = 1.0f;
         if (g_game_wnd) {
             SetLayeredWindowAttributes(g_game_wnd, 0, 255, LWA_ALPHA);
-            g_game_view = 1; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE);
+            g_game_view = 1; g_game_vfade = 0.0f; g_game_room_p = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE);
         }
         return;
     }
     if (msg.find("[GAME_EXIT]") == 0) {
         g_game_room_id = 0; g_game_rows.clear(); g_game_started = false; g_game_phase = 0;
-        g_game_myword.clear(); g_game_myrole.clear(); g_game_who_on = 0; g_game_who.clear();
+        g_game_myword.clear(); g_game_myrole.clear(); g_game_shot_for.clear(); g_game_who_on = 0; g_game_who.clear();
+        if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
         if (g_game_wnd) {
-            g_game_view = 0; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL);
+            g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f; SetTimer(g_game_wnd, 1, 16, NULL);
             if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
             InvalidateRect(g_game_wnd, NULL, FALSE);
             game_send("[GAME_HALL]");
@@ -6851,7 +7234,7 @@ void game_show_invite() {
     }
     if (!g_game_wnd) game_open();
     if (g_game_wnd && g_game_view != 0) {
-        g_game_view = 0; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL);
+        g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f; SetTimer(g_game_wnd, 1, 16, NULL);
         if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
     }
     game_join_room(want);
@@ -6925,8 +7308,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_old_input_proc = (WNDPROC)SetWindowLongPtrA(g_input, GWLP_WNDPROC, (LONG_PTR)InputSubclassProc);
             DragAcceptFiles(hwnd, TRUE);
             refresh_all_fonts();
-            char desktop[MAX_PATH]; SHGetFolderPathA(NULL, CSIDL_DESKTOP, NULL, 0, desktop);
-            save_folder = string(desktop) + "\\收到的文件\\"; CreateDirectoryA(save_folder.c_str(), NULL);
+            // 接收的文件、语音消息、媒体统一存到程序所在目录下的「收到的文件」，
+            // 安装版（%LOCALAPPDATA%\LanChat）与便携版都在 exe 同目录，不再放到桌面。
+            char exe_path[MAX_PATH] = { 0 };
+            GetModuleFileNameA(NULL, exe_path, MAX_PATH);
+            string exe_dir = exe_path;
+            size_t slash_pos = exe_dir.find_last_of("\\/");
+            if (slash_pos != string::npos) exe_dir = exe_dir.substr(0, slash_pos + 1);
+            save_folder = exe_dir + "收到的文件\\";
+            CreateDirectoryA(save_folder.c_str(), NULL);
             SetTimer(hwnd, 5, 1000, NULL);
             SetTimer(hwnd, 21, 1200, NULL);
             layout_and_refresh(win_w, win_h);
