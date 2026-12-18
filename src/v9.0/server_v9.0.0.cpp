@@ -2544,6 +2544,34 @@ static void game_leave(GRoom& r, int idx) {
     game_log(r, nick + " 离开了房间");
 }
 
+// 一局结束后房主点「再来一局」：房间复位到等待态，玩家列表保留，随后走对应玩法的 start。
+// 三个 start 开头都有 r->started 检查，所以这里必须把 started 清回 false。
+static void game_reset_round(GRoom& r) {
+    r.started = false;
+    r.phase = GP_WAIT;
+    r.round = 0;
+    r.turn = 0;
+    r.under = -1;
+    r.turn_at = time(0);
+    r.word_a.clear(); r.word_b.clear();
+    r.roles.clear();
+    r.night_act.clear();
+    r.night_pending.clear();
+    r.seer_seen.clear();
+    r.wolf_kill = -1; r.wolf_saved = 0; r.witch_poison = -1;
+    r.heal_left = 0; r.poison_left = 0;
+    r.m_title.clear(); r.m_story.clear();
+    r.m_rname.clear(); r.m_rdesc.clear(); r.m_clues.clear();
+    r.m_criminal = -1; r.clue_stage = 0; r.wstage = 0;
+    for (size_t i = 0; i < r.ps.size(); i++) {
+        r.ps[i].alive = true;
+        r.ps[i].voted = false;
+        r.ps[i].votes = 0;
+        r.ps[i].word.clear();
+        r.ps[i].say.clear();
+    }
+}
+
 // 超时兜底：一个人 AFK 不该把整局卡死。发言 90s、投票 60s 没进展就自动往前走。
 static void game_tick() {
     vector<int> ids;
@@ -2724,7 +2752,11 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
             GRoom* r = game_room_of(gid);
             if (!r) return;
             if (r->owner != nick) { send_msg(s, "[GAME_ERR]只有房主能开始"); return; }
-            if (r->started) { send_msg(s, "[GAME_ERR]已经开始了"); return; }
+            if (r->started && r->phase != GP_OVER) { send_msg(s, "[GAME_ERR]已经开始了"); return; }
+            if (r->phase == GP_OVER) {
+                game_reset_round(*r);
+                game_log(*r, "—— 再来一局，房主重新开局 ——");
+            }
             type = r->type;
         }
         if (type == GT_UC) uc_start(gid);
