@@ -3336,6 +3336,12 @@ void game_show_invite();
 void game_join_room(int id);
 void game_reset_room_state();
 #define WM_GAME_INV_SHOW (WM_USER + 137)
+#define WM_GAME_PRIV_SHOW (WM_USER + 138)
+// v9.0.1: 夜间会连发多条 [GAME_PRIV]（身份/刀口/验人结果），不能在收包处理里直接弹模态，
+// 否则多条嵌套并禁用游戏窗，观感像“卡死”。统一入队，由 UI 线程串行弹完一条再弹下一条。
+vector<pair<string,string> > g_game_priv_queue;
+bool g_game_priv_showing = false;
+void game_show_priv_queue();
 
 void on_message(const string& msg_in) {
     string msg = msg_in;
@@ -6748,6 +6754,7 @@ void game_reset_room_state() {
     g_game_who_hover = -1;
     g_game_invite_hover = 0;
     g_game_who.clear();
+    g_game_priv_queue.clear();
     if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
 }
 
@@ -7168,7 +7175,10 @@ void game_on_server_msg(const string& msg) {
         string body = (bar == string::npos) ? string("") : rest.substr(bar + 1);
         if (title.find("身份") != string::npos || title.find("角色") != string::npos) g_game_myrole = title;
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
-        if (!body.empty()) notice(g_game_wnd ? g_game_wnd : g_hwnd, title.c_str(), body.c_str(), NOTICE_INFO);
+        if (!body.empty()) {
+            g_game_priv_queue.push_back(make_pair(title, body));
+            if (!g_game_priv_showing && g_hwnd) PostMessageA(g_hwnd, WM_GAME_PRIV_SHOW, 0, 0);
+        }
         return;
     }
     if (msg.find("[GAME_WHO]") == 0) {
@@ -7224,6 +7234,18 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
+}
+
+// UI 线程串行弹完队列里的游戏私信；notice 模态循环期间若又有新私信入队，while 会继续取，不丢不嵌套。
+void game_show_priv_queue() {
+    if (g_game_priv_showing) return;
+    g_game_priv_showing = true;
+    while (!g_game_priv_queue.empty()) {
+        pair<string,string> item = g_game_priv_queue.front();
+        g_game_priv_queue.erase(g_game_priv_queue.begin());
+        notice(g_game_wnd ? g_game_wnd : g_hwnd, item.first.c_str(), item.second.c_str(), NOTICE_INFO);
+    }
+    g_game_priv_showing = false;
 }
 
 void game_show_invite() {
@@ -7530,6 +7552,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_KICKED: { notice(g_hwnd, "已断开", "你已被踢出服务器。", NOTICE_WARN); running = false; remove_tray_icon(); DestroyWindow(hwnd); break; }
         case WM_GAME_INV_SHOW: { game_show_invite(); break; }
+        case WM_GAME_PRIV_SHOW: { game_show_priv_queue(); break; }
         case WM_SERVER_CLOSED: { game_close(); start_reconnect(); break; }
         case WM_USER + 100: { EnableWindow(g_conn_btn, TRUE); SetWindowTextA(g_status_label, "  连接失败"); notice(g_hwnd, "错误", "连接失败！", NOTICE_ERROR); break; }
         case WM_USER + 101: {
