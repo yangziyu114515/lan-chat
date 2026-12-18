@@ -3167,6 +3167,8 @@ void game_close();
 void game_on_server_msg(const string& msg);
 void game_send(const string& s);
 void game_show_invite();
+void game_join_room(int id);
+void game_reset_room_state();
 #define WM_GAME_INV_SHOW (WM_USER + 137)
 
 void on_message(const string& msg_in) {
@@ -6213,7 +6215,7 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
             gg_txt(dc, gg_name(i + 1), nrc, RGB(255, 255, 255), ht, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             RECT s2 = { crd.left + SC(16), crd.top + SC(70), crd.right - SC(16), crd.top + SC(132) };
             gg_txt(dc, gg_sub(i + 1), s2, t.normal_fg, hs, DT_LEFT | DT_WORDBREAK);
-            string tip = (i == 0) ? "引擎待接 · 可先建房" : ((i == 1) ? "AI 编剧 · 多人搜证" : "AI 出词 · 3~8 人");
+            string tip = (i == 0) ? "狼人夜战 · 5~10 人" : ((i == 1) ? "AI 编剧 · 多人搜证" : "AI 出词 · 3~8 人");
             RECT tg = { crd.left + SC(16), crd.bottom - SC(44), crd.right - SC(14), crd.bottom - SC(14) };
             gg_txt(dc, tip, tg, acc, hs, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             RECT dot = { crd.left + SC(16), crd.bottom - SC(48), crd.left + SC(60), crd.bottom - SC(45) };
@@ -6288,7 +6290,7 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
         } else if (g_game_phase == 4) {
             tip = "夜晚：点左边玩家下手，点自己=这夜不动"; tipc = gg_accent(g_game_type);
         } else if (g_game_phase == 3) {
-            tip = "本局结束，点「离开」回大厅";
+            tip = (g_game_owner == my_nickname) ? "本局结束，点「再来一局」开下一把" : "本局结束，等待房主开始下一把";
         } else {
             tip = "房主 " + g_game_owner + " 可以点「开始」";
         }
@@ -6342,13 +6344,18 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
                 gg_txt(dc, g_game_logs[i], tr2, sysline ? gg_accent(g_game_type) : t.normal_fg, hs, DT_WORDBREAK);
             }
         }
-        static const char* bl[4] = { "开始", "加 AI", "邀请", "离开" };
+        string bl[4] = { "开始", "加 AI", "邀请", "离开" };
+        bool ended = (g_game_phase == 3);
+        bool is_owner = (g_game_owner == my_nickname);
+        if (ended && is_owner) bl[0] = "再来一局";
         for (int i = 0; i < g_gg_btnn; i++) {
             bool hv = (g_game_hover == 300 + i);
             bool pri = (i == 0);
-            COLORREF f = pri ? (hv ? gg_accent(g_game_type) : t.bubble_self) : (hv ? t.edit_bg : t.status_bg);
-            COLORREF bdc = pri ? f : t.status_bg;
-            COLORREF tx = pri ? RGB(255, 255, 255) : t.normal_fg;
+            bool disabled = (i == 0 && ended && !is_owner);
+            COLORREF f, bdc, tx;
+            if (disabled) { f = t.status_bg; bdc = t.status_bg; tx = t.status_fg; }
+            else if (pri) { f = hv ? gg_accent(g_game_type) : t.bubble_self; bdc = f; tx = RGB(255, 255, 255); }
+            else { f = hv ? t.edit_bg : t.status_bg; bdc = t.status_bg; tx = t.normal_fg; }
             gg_round_r(dc, g_gg_btn[i], SC(7), f, bdc);
             gg_txt(dc, bl[i], g_gg_btn[i], tx, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -6401,10 +6408,13 @@ static LRESULT CALLBACK GameEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (txt.empty()) return 0;
         if (g_game_phase != 1) {
             // 非发言阶段：输入框留着能打字，但回车不发送，只在日志里说清楚现在该干嘛。
-            const char* tip = (g_game_phase == 2) ? "—— 现在是投票阶段，点左边玩家投票"
-                            : (g_game_phase == 4) ? "—— 天黑了，点左边玩家行动"
-                            : (g_game_phase == 3) ? "—— 本局已结束，点「离开」回大厅"
-                                                  : "—— 还没开始，等房主点「开始」";
+            string tip;
+            if (g_game_phase == 2) tip = "—— 现在是投票阶段，点左边玩家投票";
+            else if (g_game_phase == 4) tip = "—— 天黑了，点左边玩家行动";
+            else if (g_game_phase == 3) tip = (g_game_owner == my_nickname)
+                ? "—— 本局已结束，点底部「再来一局」"
+                : "—— 本局已结束，等待房主开始下一把";
+            else tip = "—— 还没开始，等房主点「开始」";
             g_game_logs.push_back(tip);
             if (g_game_logs.size() > 400) g_game_logs.erase(g_game_logs.begin(), g_game_logs.begin() + 200);
             if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
@@ -6421,8 +6431,44 @@ static LRESULT CALLBACK GameEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 void game_send(const string& s) { if (connected) send_msg(s); }
 
+// 清掉本地房间态。退房、关窗、进新房都走这里，避免各处漏清导致界面挂旧数据。
+void game_reset_room_state() {
+    g_game_room_id = 0;
+    g_game_type = 0;
+    g_game_round = 0;
+    g_game_turn = 0;
+    g_game_owner.clear();
+    g_game_rows.clear();
+    g_game_started = false;
+    g_game_phase = 0;
+    g_game_myword.clear();
+    g_game_myrole.clear();
+    g_game_who_on = 0;
+    g_game_who.clear();
+}
+
+// 进房间统一入口：已在别的房间先退，再发 JOIN。邀请条点击、大厅点行、接受邀请都走这里。
+void game_join_room(int id) {
+    if (id <= 0) return;
+    if (!connected) { notice(g_hwnd, "游戏空间", "还没连上服务器，先连接再进游戏空间。", NOTICE_INFO); return; }
+    if (g_game_room_id > 0 && g_game_room_id != id) {
+        game_send("[GAME_QUIT]");
+        game_reset_room_state();
+    }
+    g_game_logs.clear();
+    game_send("[GAME_JOIN]" + to_string(id));
+    if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
+}
+
 void game_close() {
     if (!g_game_wnd) return;
+    // 关窗 = 退房。以前只 DestroyWindow 不通知服务端，服务端一直以为人还在房里，
+    // 大厅就会挂着一个「房主 1/8 等待中」的空房子，别人也进不去。
+    if (g_game_room_id > 0) {
+        game_send("[GAME_QUIT]");
+        game_reset_room_state();
+    }
+    g_game_view = 0;
     KillTimer(g_game_wnd, 1);
     if (g_game_edit) { DestroyWindow(g_game_edit); g_game_edit = NULL; }
     DestroyWindow(g_game_wnd);
@@ -6456,6 +6502,10 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_game_anim += 0.085f; if (g_game_anim > 1.0f) g_game_anim = 1.0f;
             SetLayeredWindowAttributes(hwnd, 0, (BYTE)(120 + 135 * g_game_anim), LWA_ALPHA);
             need = true;
+        } else {
+            // 应邀进房时 [GAME_ENTER] 会把 anim 直接置 1，若不在这里兜底，
+            // 窗口会停在打开时的 120 透明度，整窗半透明叠在主界面上。
+            SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         }
         if (g_game_vfade < 1.0f) {
             g_game_vfade += 0.17f; if (g_game_vfade > 1.0f) g_game_vfade = 1.0f;
@@ -6516,7 +6566,7 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_game_view == 0) {
             if (g_gg_inv_on) {
                 RECT iv = { g_gg_hall.left + SC(12), g_gg_hall.top + SC(8), g_gg_hall.right - SC(12), g_gg_hall.top + SC(38) };
-                if (PtInRect(&iv, pt)) { game_send("[GAME_JOIN]" + to_string(g_gg_inv_id)); g_gg_inv_on = false; return 0; }
+                if (PtInRect(&iv, pt)) { g_gg_inv_on = false; game_join_room(g_gg_inv_id); return 0; }
             }
             for (int i = 0; i < 3; i++) {
                 if (g_gg_card[i].right > 0 && PtInRect(&g_gg_card[i], pt)) {
@@ -6531,7 +6581,7 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 RECT row = { g_gg_hall.left, ry, g_gg_hall.right, ry + rh };
                 if (PtInRect(&row, pt)) {
                     vector<string> f = gg_split(g_game_hall[i], '|');
-                    if (!f.empty()) { g_game_logs.clear(); game_send("[GAME_JOIN]" + f[0]); }
+                    if (!f.empty()) game_join_room(atoi(f[0].c_str()));
                     return 0;
                 }
                 ry += rh;
@@ -6565,7 +6615,10 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         for (int i = 0; i < g_gg_btnn; i++) {
             if (!PtInRect(&g_gg_btn[i], pt)) continue;
-            if (i == 0) game_send("[GAME_START]");
+            if (i == 0) {
+                // 结束态只有房主能点「再来一局」；非房主按钮已画灰，这里再兜一层
+                if (!(g_game_phase == 3 && g_game_owner != my_nickname)) game_send("[GAME_START]");
+            }
             else if (i == 1) game_send("[GAME_ADD_AI]");
             else if (i == 2) {
                 char buf[256] = { 0 };
@@ -6576,7 +6629,14 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (!who.empty()) { game_send("[GAME_INVITE]" + who); if (g_game_edit) SetWindowTextA(g_game_edit, ""); }
                 else game_send("[GAME_WHO]");
             }
-            else if (i == 3) { game_send("[GAME_QUIT]"); g_game_view = 0; g_game_vfade = 0.0f; g_game_room_id = 0; g_game_rows.clear(); g_game_started = false; game_send("[GAME_HALL]"); SetTimer(hwnd, 1, 16, NULL); }
+            else if (i == 3) {
+            game_send("[GAME_QUIT]");
+            game_reset_room_state();
+            g_game_view = 0; g_game_vfade = 0.0f;
+            if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
+            game_send("[GAME_HALL]");
+            SetTimer(hwnd, 1, 16, NULL);
+        }
             return 0;
         }
         if (PtInRect(&g_gg_players, pt) && (g_game_phase == 2 || g_game_phase == 4)) {
@@ -6678,7 +6738,11 @@ void game_on_server_msg(const string& msg) {
             g_game_rows.push_back(r);
         }
         if (g_game_wnd) {
-            if (g_game_view != 1) { g_game_view = 1; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL); }
+            if (g_game_view != 1) {
+                g_game_view = 1; g_game_vfade = 0.0f;
+                SetLayeredWindowAttributes(g_game_wnd, 0, 255, LWA_ALPHA);
+                SetTimer(g_game_wnd, 1, 16, NULL);
+            }
             // 输入框常驻：不再按阶段隐藏，避免"看不见输入框"。阶段变化只改框里的灰色提示。
             if (g_game_edit) {
                 RECT rc; GetClientRect(g_game_wnd, &rc);
@@ -6694,6 +6758,9 @@ void game_on_server_msg(const string& msg) {
                 else if (g_game_phase == 1) cue = mine ? L"轮到你了：输入一句话，回车发送" : L"等别人说完就轮到你，可以先想词";
                 else if (g_game_phase == 2) cue = L"投票阶段：点左边玩家投票";
                 else if (g_game_phase == 4) cue = L"夜晚：点左边玩家行动，点自己=不动";
+                else if (g_game_phase == 3) cue = (g_game_owner == my_nickname)
+                    ? L"本局已结束，点底部「再来一局」开下一把"
+                    : L"本局已结束，等待房主开始下一把";
                 else cue = L"本局已结束，点「离开」回大厅";
                 SendMessageA(g_game_edit, 0x1501, TRUE, (LPARAM)cue.c_str());
             }
@@ -6733,7 +6800,10 @@ void game_on_server_msg(const string& msg) {
         g_game_myword.clear();
         g_game_who_on = 0;
         g_game_anim = 1.0f;
-        if (g_game_wnd) { g_game_view = 1; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE); }
+        if (g_game_wnd) {
+            SetLayeredWindowAttributes(g_game_wnd, 0, 255, LWA_ALPHA);
+            g_game_view = 1; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE);
+        }
         return;
     }
     if (msg.find("[GAME_EXIT]") == 0) {
@@ -6768,17 +6838,24 @@ void game_on_server_msg(const string& msg) {
 
 void game_show_invite() {
     if (g_gg_inv_id <= 0) return;
-    if (g_game_wnd) {
-        if (g_game_view != 0) { g_game_view = 0; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL); if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE); }
-        game_send("[GAME_HALL]");
-        InvalidateRect(g_game_wnd, NULL, FALSE);
-        SetForegroundWindow(g_game_wnd);
-        return;
-    }
+    if (!connected) { g_gg_inv_on = false; return; }
     static string tip;
     tip = g_gg_inv_from + " 邀请你一起玩「" + string(gg_name(g_gg_inv_type)) + "」（房间 #"
-        + to_string(g_gg_inv_id) + "）。\n点工具栏「游戏」进大厅，顶部会出现邀请条，点一下就进去了。";
-    notice(g_hwnd, "游戏邀请", tip.c_str(), NOTICE_INFO);
+        + to_string(g_gg_inv_id) + "）。\n\n现在进房间？";
+    int want = g_gg_inv_id;
+    g_gg_inv_on = false;
+    int ans = notice(g_game_wnd ? g_game_wnd : g_hwnd, "游戏邀请", tip.c_str(), NOTICE_CONFIRM);
+    if (ans != IDYES) {
+        if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
+        return;
+    }
+    if (!g_game_wnd) game_open();
+    if (g_game_wnd && g_game_view != 0) {
+        g_game_view = 0; g_game_vfade = 0.0f; SetTimer(g_game_wnd, 1, 16, NULL);
+        if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
+    }
+    game_join_room(want);
+    if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
