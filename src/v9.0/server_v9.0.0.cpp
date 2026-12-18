@@ -2544,6 +2544,34 @@ static void game_leave(GRoom& r, int idx) {
     game_log(r, nick + " 离开了房间");
 }
 
+// 一局结束后房主点「再来一局」：房间复位到等待态，玩家列表保留，随后走对应玩法的 start。
+// 三个 start 开头都有 r->started 检查，所以这里必须把 started 清回 false。
+static void game_reset_round(GRoom& r) {
+    r.started = false;
+    r.phase = GP_WAIT;
+    r.round = 0;
+    r.turn = 0;
+    r.under = -1;
+    r.turn_at = time(0);
+    r.word_a.clear(); r.word_b.clear();
+    r.roles.clear();
+    r.night_act.clear();
+    r.night_pending.clear();
+    r.seer_seen.clear();
+    r.wolf_kill = -1; r.wolf_saved = 0; r.witch_poison = -1;
+    r.heal_left = 0; r.poison_left = 0;
+    r.m_title.clear(); r.m_story.clear();
+    r.m_rname.clear(); r.m_rdesc.clear(); r.m_clues.clear();
+    r.m_criminal = -1; r.clue_stage = 0; r.wstage = 0;
+    for (size_t i = 0; i < r.ps.size(); i++) {
+        r.ps[i].alive = true;
+        r.ps[i].voted = false;
+        r.ps[i].votes = 0;
+        r.ps[i].word.clear();
+        r.ps[i].say.clear();
+    }
+}
+
 // 超时兜底：一个人 AFK 不该把整局卡死。发言 90s、投票 60s 没进展就自动往前走。
 static void game_tick() {
     vector<int> ids;
@@ -2669,15 +2697,29 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
     }
 
     if (msg.find("[GAME_QUIT]") == 0) {
-        if (gid < 0) { send_msg(s, "[GAME_EXIT]"); return; }
-        lock_guard<recursive_mutex> lk(g_gmx);
-        GRoom* r = game_room_of(gid);
-        if (r) {
-            for (int i = 0; i < (int)r->ps.size(); i++) {
-                if (!r->ps[i].is_ai && r->ps[i].nick == nick) { game_leave(*r, i); break; }
+        string me = game_clean(nick, 40);
+        {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            int qid = gid;
+            // gid 是按原始昵称找的，昵称一旦被 clean 过就对不上，这里用清洗名再兜一次
+            if (qid < 0) {
+                for (auto& kv : g_grooms) {
+                    for (size_t k = 0; k < kv.second.ps.size(); k++)
+                        if (!kv.second.ps[k].is_ai && kv.second.ps[k].nick == me) { qid = kv.first; break; }
+                    if (qid >= 0) break;
+                }
             }
-            if (r->ps.empty()) g_grooms.erase(gid);
-            else game_state(*r);
+            GRoom* r = game_room_of(qid);
+            if (r) {
+                for (int i = 0; i < (int)r->ps.size(); i++) {
+                    if (!r->ps[i].is_ai && r->ps[i].nick == me) { game_leave(*r, i); break; }
+                }
+                // 只剩 AI 的房间留在大厅没有任何人能开，直接收掉
+                bool has_human = false;
+                for (size_t k = 0; k < r->ps.size(); k++) if (!r->ps[k].is_ai) has_human = true;
+                if (!has_human) g_grooms.erase(qid);
+                else game_state(*r);
+            }
         }
         send_msg(s, "[GAME_EXIT]");
         return;
@@ -2710,7 +2752,11 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
             GRoom* r = game_room_of(gid);
             if (!r) return;
             if (r->owner != nick) { send_msg(s, "[GAME_ERR]只有房主能开始"); return; }
-            if (r->started) { send_msg(s, "[GAME_ERR]已经开始了"); return; }
+            if (r->started && r->phase != GP_OVER) { send_msg(s, "[GAME_ERR]已经开始了"); return; }
+            if (r->phase == GP_OVER) {
+                game_reset_round(*r);
+                game_log(*r, "—— 再来一局，房主重新开局 ——");
+            }
             type = r->type;
         }
         if (type == GT_UC) uc_start(gid);
@@ -2858,7 +2904,11 @@ static void game_on_disconnect(SOCKET s) {
         for (int i = 0; i < (int)r.ps.size(); i++) {
             if (!r.ps[i].is_ai && r.ps[i].sock == s) {
                 game_leave(r, i);
-                if (r.ps.empty()) dead.push_back(kv.first);
+                if (r.ps.empty()) { dead.push_back(kv.first); break; }
+                bool has_human = false;
+                for (size_t k = 0; k < r.ps.size(); k++) if (!r.ps[k].is_ai) has_human = true;
+                if (!has_human) dead.push_back(kv.first);
+                else game_state(r);
                 break;
             }
         }
