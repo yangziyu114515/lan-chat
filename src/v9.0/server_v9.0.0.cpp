@@ -2898,6 +2898,16 @@ static void game_tick() {
     }
 }
 
+// v9.0.1: 游戏超时兜底必须由独立线程周期驱动。原来 game_tick 只在收到 [GAME_] 消息时
+// （game_handle 入口）调用，玩家中途不操作、只发 [PING] 或不发消息时，发言/投票/夜晚/开枪
+// 的超时永远不触发，状态机卡死。这里每秒驱动一次，game_tick 内部自带 g_gmx 锁，可与连接线程并发。
+static void game_tick_thread_func() {
+    while (server_running) {
+        Sleep(1000);
+        if (server_running) game_tick();
+    }
+}
+
 static void game_handle(SOCKET s, const string& nick, const string& msg) {
     game_tick();
     int gid = -1;
@@ -3409,6 +3419,22 @@ static volatile bool           g_sb_run = true;
 static volatile bool           g_sb_threads = false;
 static long long               g_sb_seq_counter = 0;
 
+// v9.0.1: Supabase 凭据像 AI key 一样 XOR 内嵌（0x5A），exe 开箱即用；
+// server_config.ini 的 supabase_* 优先，缺失时回退这里的内嵌值。发布源码去敏时把这两段置 0/长度 0。
+static const unsigned char SB_KEY_ENC[] = {0};
+static const int SB_KEY_LEN = 0;
+static const unsigned char SB_CT_ENC[] = {0};
+static const int SB_CT_LEN = 0;
+static const unsigned char SB_XOR = 0x5A;
+static string sb_decrypt_enc(const unsigned char* enc, int len) {
+    string out;
+    for (int i = 0; i < len; i++) out += (char)(enc[i] ^ SB_XOR);
+    return out;
+}
+// 非密端点常量：国内走 Cloudflare 反代（url_1），直连兜底（url_2）
+static const char* SB_URL_1 = "https://novel-site-lo5.pages.dev/api/supabase/chat";
+static const char* SB_URL_2 = "https://your-project.supabase.co";
+
 static string sb_trim(const string& s) {
     size_t a = s.find_first_not_of(" \t\r\n\"");
     if (a == string::npos) return "";
@@ -3452,29 +3478,39 @@ static void sb_load_config() {
     g_sb_enabled = false; g_sb_eps.clear(); g_sb_apikey.clear(); g_sb_token.clear();
     string urls[4];
     ifstream ifs("server_config.ini");
-    if (!ifs.is_open()) return;
     string line;
-    while (getline(ifs, line)) {
-        string s = sb_trim(line);
-        if (s.empty() || s[0] == ';' || s[0] == '#' || s[0] == '[') continue;
-        size_t eq = s.find('=');
-        if (eq == string::npos) continue;
-        string k = sb_trim(s.substr(0, eq));
-        string v = sb_trim(s.substr(eq + 1));
-        if      (k == "supabase_url_1") urls[1] = v;
-        else if (k == "supabase_url_2") urls[2] = v;
-        else if (k == "supabase_url_3") urls[3] = v;
-        else if (k == "supabase_apikey") g_sb_apikey = v;
-        else if (k == "supabase_client_token") g_sb_token = v;
+    // ini 不存在时不 return：继续走下面的内嵌回退，保证单 exe 拷到空目录也能开箱即用。
+    if (ifs.is_open()) {
+        while (getline(ifs, line)) {
+            string s = sb_trim(line);
+            if (s.empty() || s[0] == ';' || s[0] == '#' || s[0] == '[') continue;
+            size_t eq = s.find('=');
+            if (eq == string::npos) continue;
+            string k = sb_trim(s.substr(0, eq));
+            string v = sb_trim(s.substr(eq + 1));
+            if      (k == "supabase_url_1") urls[1] = v;
+            else if (k == "supabase_url_2") urls[2] = v;
+            else if (k == "supabase_url_3") urls[3] = v;
+            else if (k == "supabase_apikey") g_sb_apikey = v;
+            else if (k == "supabase_client_token") g_sb_token = v;
+        }
     }
+    // ini 未配置时回退内嵌值（像 AI key 一样开箱即用）；ini 显式配置优先，便于轮换不改源码。
+    bool used_embedded = false;
+    if (urls[1].empty()) urls[1] = SB_URL_1;
+    if (urls[2].empty()) urls[2] = SB_URL_2;
+    if (g_sb_apikey.empty() && SB_KEY_LEN > 0) { g_sb_apikey = sb_decrypt_enc(SB_KEY_ENC, SB_KEY_LEN); used_embedded = true; }
+    if (g_sb_token.empty() && SB_CT_LEN > 0) g_sb_token = sb_decrypt_enc(SB_CT_ENC, SB_CT_LEN);
     for (int i = 1; i <= 3; ++i) {
         SbEndpoint ep;
         if (sb_parse_url(urls[i], &ep)) g_sb_eps.push_back(ep);
     }
     g_sb_enabled = !g_sb_eps.empty() && !g_sb_apikey.empty();
-    add_log(g_sb_enabled ? "[Supabase] enabled, lines=" + to_string((int)g_sb_eps.size())
-                         : "[Supabase] disabled (server_config.ini missing supabase_*)",
-            g_sb_enabled ? RGB(0, 140, 0) : RGB(160, 60, 60));
+    if (g_sb_enabled)
+        add_log(string("[Supabase] enabled, lines=") + to_string((int)g_sb_eps.size()) +
+                (used_embedded ? " (内嵌密钥)" : " (server_config.ini)"), RGB(0, 140, 0));
+    else
+        add_log("[Supabase] disabled (server_config.ini missing supabase_* and no embedded key)", RGB(160, 60, 60));
 }
 
 // One HTTP call on one endpoint. Returns false only on transport failure.
@@ -4916,7 +4952,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }).detach();
             
-            thread(reminder_thread_func).detach(); thread(upload_cleanup_thread).detach(); thread(msg_cleanup_thread).detach(); thread(udp_scan_thread).detach(); thread(presence_cleanup_thread).detach(); thread(user_list_refresh_thread).detach();
+            thread(reminder_thread_func).detach(); thread(upload_cleanup_thread).detach(); thread(msg_cleanup_thread).detach(); thread(udp_scan_thread).detach(); thread(presence_cleanup_thread).detach(); thread(user_list_refresh_thread).detach(); thread(game_tick_thread_func).detach();
             
             RECT rc; GetClientRect(hwnd, &rc); win_w = rc.right; win_h = rc.bottom; layout_server(win_w, win_h); SetTimer(hwnd, 2, 500, NULL);
             break;
