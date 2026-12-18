@@ -64,6 +64,20 @@ Section "客户端（必需）" SEC_CLIENT
     SetOverwrite on
     File "..\dist\${EXE_CLIENT}"
     File "..\README.txt"
+    File "..\LICENSE.txt"
+    ; 帮助文件夹：使用说明 / 许可协议 / 更新说明
+    CreateDirectory "$INSTDIR\帮助"
+    SetOutPath "$INSTDIR\帮助"
+    File /oname=使用说明.txt "..\README.txt"
+    File /oname=许可协议.txt "..\LICENSE.txt"
+    File /oname=更新说明_v9.0.0.txt "..\..\_pub\v9.0.0\更新说明_v9.0.0.md"
+    ; 收到的文件文件夹：客户端接收的文件、语音消息默认保存在这里（程序运行后也会自动创建）
+    CreateDirectory "$INSTDIR\收到的文件"
+    SetOutPath "$INSTDIR\收到的文件"
+    FileOpen $0 "$INSTDIR\收到的文件\接收文件说明.txt" w
+    FileWrite $0 "LAN CHAT 接收的文件、语音消息会自动保存在本文件夹。$\r$\n$\r$\n安装版默认路径：$INSTDIR\收到的文件$\r$\n便携版则在 client_v9.0.0.exe 同目录的「收到的文件」文件夹内。$\r$\n"
+    FileClose $0
+    SetOutPath "$INSTDIR"
     WriteRegStr HKCU "Software\${APP_DIR}" "InstallDir" "$INSTDIR"
 SectionEnd
 
@@ -125,8 +139,13 @@ Section "Uninstall"
     Delete "$INSTDIR\${EXE_CLIENT}"
     Delete "$INSTDIR\${EXE_SERVER}"
     Delete "$INSTDIR\README.txt"
-    Delete "$INSTDIR\client_config.ini"
+    Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\uninst.exe"
+
+    ; 程序自带的帮助文件夹整目录删除
+    RMDir /r "$INSTDIR\帮助"
+    ; 收到的文件：只删预置说明，用户接收的文件/语音保留
+    Delete "$INSTDIR\收到的文件\接收文件说明.txt"
 
     Delete "$SMPROGRAMS\LAN CHAT\LAN CHAT 客户端.lnk"
     Delete "$SMPROGRAMS\LAN CHAT\LAN CHAT 服务端.lnk"
@@ -138,5 +157,7 @@ Section "Uninstall"
 
     DeleteRegKey HKCU "${UNINST_KEY}"
     DeleteRegKey HKCU "Software\${APP_DIR}"
+    ; 配置 ini、聊天日志、收到的文件等用户数据保留；目录为空时才移除安装目录
+    RMDir "$INSTDIR\收到的文件"
     RMDir "$INSTDIR"
 SectionEnd
