@@ -1,0 +1,17 @@
+# 构建中间产物
+build/*
+!build/.gitkeep
+
+# 发布产物
+dist/*
+!dist/.gitkeep
+
+# 编译输出
+*.o
+*.exe
+*.obj
+*.log
+
+# 编辑器
+.vscode/
+*.bak
