@@ -15,3 +15,6 @@ dist/*
 # 编辑器
 .vscode/
 *.bak
+
+# 本机私有密钥（只在编译时读取，绝不入库）
+src/server/secrets_local.h

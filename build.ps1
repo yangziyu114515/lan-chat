@@ -91,6 +91,23 @@ foreach ($name in @('client','server')) {
     [IO.File]::WriteAllText($dst, [IO.File]::ReadAllText($src, [Text.Encoding]::UTF8), $gbk)
     Log "转码 $name.cpp -> build\$($name)_gbk.cpp"
 }
+# v9.0.4：头文件（公共协议 protocol.h、本机私有密钥 secrets_local.h）同样转成 GBK 副本放到 build\。
+# 先清掉上一次的副本，避免源文件已删除时 build\ 里还残留旧副本而被误编进去。
+$common = Join-Path $Root 'src\common'
+$headers = @()
+if (Test-Path -LiteralPath $common) { $headers += @(Get-ChildItem -LiteralPath $common -Filter *.h -File) }
+foreach ($h in $headers) { $old = Join-Path $Build $h.Name; if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
+$slName = 'secrets_local.h'
+$slSrc = Join-Path $Root "src\server\$slName"
+$slOld = Join-Path $Build $slName
+if (Test-Path -LiteralPath $slOld) { Remove-Item -LiteralPath $slOld -Force }
+if (Test-Path -LiteralPath $slSrc) { $headers += Get-Item -LiteralPath $slSrc }
+else { Log "未找到 src\server\secrets_local.h：本次按“未配置内嵌密钥”编译（AI 与 Supabase 需用 ini 配置）" }
+foreach ($h in $headers) {
+    $dst = Join-Path $Build $h.Name
+    [IO.File]::WriteAllText($dst, [IO.File]::ReadAllText($h.FullName, [Text.Encoding]::UTF8), $gbk)
+    Log "转码 $($h.Name) -> build\"
+}
 
 # 2) 资源（rc + ico 复制到 build，相对路径处理）
 Copy-Item (Join-Path $Res '*.rc') $Build -Force

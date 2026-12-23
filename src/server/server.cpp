@@ -120,7 +120,7 @@ bool load_winhttp_srv() {
 }
 
 // ============ 配置与全局变量 ============
-#define MY_VERSION "9.0.3"
+#define MY_VERSION "9.0.4"
 #define GITEE_OWNER "yangziyu114515"
 #define GITEE_REPO  "lan-chat"
 #define WM_UPDATE_FOUND (WM_USER + 500)
@@ -272,12 +272,24 @@ mutex g_dl_mutex;
 map<string, bool> g_ai_stop;
 mutex g_ai_stop_mutex;
 
-const unsigned char AI_KEY_ENC[] = {
-    0x29, 0x31, 0x77, 0x63, 0x3C, 0x38, 0x39, 0x38, 0x3C, 0x3C, 0x69, 0x69,
-    0x6D, 0x38, 0x3E, 0x6E, 0x6B, 0x6A, 0x3B, 0x3B, 0x3C, 0x39, 0x6A, 0x3B,
-    0x39, 0x68, 0x6B, 0x69, 0x62, 0x3C, 0x3F, 0x63, 0x69, 0x69, 0x62
-};
-const int AI_KEY_LEN = 35;
+// ===== v9.0.4 M1：内嵌密钥不再写在本文件 =====
+// 真实密钥放在同目录的 secrets_local.h（已加入 .gitignore，不进版本库，发布源码包也不带它）。
+// 找不到该文件时下面各项为 0：AI 按“未配置密钥”处理，可改用 server_config.ini；Supabase 同理回退 ini。
+#if defined(__has_include)
+#  if __has_include("secrets_local.h")
+#    include "secrets_local.h"
+#    define LC_SECRETS_LOCAL 1
+#  endif
+#endif
+#ifndef LC_SECRETS_LOCAL
+const unsigned char AI_KEY_ENC[] = {0};
+const int AI_KEY_LEN = 0;
+static const unsigned char SB_KEY_ENC[] = {0};
+static const int SB_KEY_LEN = 0;
+static const unsigned char SB_CT_ENC[] = {0};
+static const int SB_CT_LEN = 0;
+static const char* SB_URL_2 = "";
+#endif
 const unsigned char AI_KEY_XOR = 0x5A;
 string g_ai_api_key = "";
 string g_ai_model = "deepseek-chat";
@@ -5758,7 +5770,7 @@ void add_group_message(const string& sender, const string& content, bool is_self
 // Reuses the dynamic WinHTTP pointers loaded by load_winhttp_srv().
 // Config file: server_config.ini next to the exe.
 //   supabase_url_1 = https://novel-site-lo5.pages.dev/api/supabase/chat
-//   supabase_url_2 = https://mxlogajxixgmgqddyirm.supabase.co
+//   supabase_url_2 = https://your-project.supabase.co
 //   supabase_apikey = sb_publishable_...
 //   supabase_client_token = <x-client token>
 // Remember: the client machine cannot reach *.supabase.co, so url_1 (proxy) matters.
@@ -5783,18 +5795,8 @@ static volatile bool           g_sb_threads = false;
 static long long               g_sb_seq_counter = 0;
 
 // v9.0.1: Supabase 凭据像 AI key 一样 XOR 内嵌（0x5A），exe 开箱即用；
-// server_config.ini 的 supabase_* 优先，缺失时回退这里的内嵌值。发布源码去敏时把这两段置 0/长度 0。
-static const unsigned char SB_KEY_ENC[] = {
-    0x29, 0x38, 0x05, 0x2A, 0x2F, 0x38, 0x36, 0x33, 0x29, 0x32, 0x3B, 0x38, 0x36, 0x3F, 0x05, 0x28,
-    0x2A, 0x14, 0x68, 0x37, 0x6D, 0x33, 0x30, 0x6A, 0x1E, 0x3F, 0x05, 0x0B, 0x03, 0x28, 0x13, 0x0A,
-    0x0E, 0x2C, 0x00, 0x1D, 0x0B, 0x05, 0x3C, 0x77, 0x22, 0x16, 0x63, 0x0F, 0x13, 0x02
-};
-static const int SB_KEY_LEN = 46;
-static const unsigned char SB_CT_ENC[] = {
-    0x6D, 0x69, 0x6D, 0x3C, 0x6C, 0x68, 0x6B, 0x39, 0x3E, 0x38, 0x69, 0x6E, 0x6E, 0x39, 0x39, 0x62,
-    0x62, 0x62, 0x38, 0x3F, 0x3F, 0x3E, 0x6A, 0x3C, 0x38, 0x6B, 0x6B, 0x68, 0x3E, 0x38, 0x62, 0x3B
-};
-static const int SB_CT_LEN = 32;
+// server_config.ini 的 supabase_* 优先，缺失时回退内嵌值（见文件顶部 secrets_local.h 的说明）。
+// v9.0.4 M1：SB_KEY_ENC / SB_KEY_LEN / SB_CT_ENC / SB_CT_LEN 已移到 secrets_local.h（或文件顶部的“未配置”回退值）。
 static const unsigned char SB_XOR = 0x5A;
 static string sb_decrypt_enc(const unsigned char* enc, int len) {
     string out;
@@ -5803,7 +5805,7 @@ static string sb_decrypt_enc(const unsigned char* enc, int len) {
 }
 // 非密端点常量：国内走 Cloudflare 反代（url_1），直连兜底（url_2）
 static const char* SB_URL_1 = "https://novel-site-lo5.pages.dev/api/supabase/chat";
-static const char* SB_URL_2 = "https://mxlogajxixgmgqddyirm.supabase.co";
+// v9.0.4 M1：Supabase 直连地址 SB_URL_2 已移到 secrets_local.h（或文件顶部的“未配置”回退值）。
 
 static string sb_trim(const string& s) {
     size_t a = s.find_first_not_of(" \t\r\n\"");
