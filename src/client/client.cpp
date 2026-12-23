@@ -64,6 +64,7 @@ struct UploadProgressMsg { string file_id; string name; int pct; bool done; long
 // ============ 版本配置 ============
 #include "protocol.h"
 #include "client_internal.h"
+#include "lc_util.h"
 #define GITEE_OWNER "yangziyu114515"
 #define GITEE_REPO  "lan-chat"
 // ============ WinHTTP 动态加载 ============
@@ -209,15 +210,6 @@ string save_folder, config_path;
 // v9.0.2 M5: 播放倍速/音量记忆（内联语音条与独立播放窗共用；键名 play_rate/play_volume，避开录音采样率 voice_rate）
 float g_play_rate = 1.0f;
 int g_play_volume = 100;
-string format_file_size(long long bytes) {
-    if (bytes < 0) return "";
-    char b[32];
-    if (bytes >= 1024LL * 1024 * 1024) snprintf(b, sizeof(b), "%.2f GB", bytes / 1024.0 / 1024 / 1024);
-    else if (bytes >= 1024LL * 1024) snprintf(b, sizeof(b), "%.1f MB", bytes / 1024.0 / 1024);
-    else if (bytes >= 1024) snprintf(b, sizeof(b), "%.0f KB", bytes / 1024.0);
-    else snprintf(b, sizeof(b), "%lld B", bytes);
-    return string(b);
-}
 // ===== v9.0.4 M6：崩溃记录与运行日志（best-effort，文件落在 exe 同目录） =====
 bool g_run_log_enabled = true;
 static string lc_exe_dir() {
@@ -1106,15 +1098,6 @@ string json_get_str(const string& json, const string& key, size_t start = 0) {
         p++;
     }
     return result;
-}
-int compare_version(const string& a, const string& b) {
-    vector<int> va, vb; stringstream sa(a), sb(b); string t;
-    while (getline(sa, t, '.')) va.push_back(atoi(t.c_str()));
-    while (getline(sb, t, '.')) vb.push_back(atoi(t.c_str()));
-    while (va.size() < vb.size()) va.push_back(0);
-    while (vb.size() < va.size()) vb.push_back(0);
-    for (size_t i = 0; i < va.size(); i++) { if (va[i] > vb[i]) return 1; if (va[i] < vb[i]) return -1; }
-    return 0;
 }
 string utf8_to_gbk(const string& utf8) {
     if (utf8.empty()) return "";
