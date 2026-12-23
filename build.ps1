@@ -121,6 +121,12 @@ if (Test-Path -LiteralPath $aiSrc) {
     [IO.File]::WriteAllText((Join-Path $Build 'server_ai_gbk.cpp'), [IO.File]::ReadAllText($aiSrc, [Text.Encoding]::UTF8), $gbk)
     Log '转码 server_ai.cpp -> build\server_ai_gbk.cpp'
 }
+# v9.0.4 M4：客户端拆分出的闪屏文件同样转码
+$clSpSrc = Join-Path $Root 'src\client\client_splash.cpp'
+if (Test-Path -LiteralPath $clSpSrc) {
+    [IO.File]::WriteAllText((Join-Path $Build 'client_splash_gbk.cpp'), [IO.File]::ReadAllText($clSpSrc, [Text.Encoding]::UTF8), $gbk)
+    Log '转码 client_splash.cpp -> build\client_splash_gbk.cpp'
+}
 # v9.0.4：头文件（公共协议 protocol.h、本机私有密钥 secrets_local.h）同样转成 GBK 副本放到 build\。
 # 先清掉上一次的副本，避免源文件已删除时 build\ 里还残留旧副本而被误编进去。
 $common = Join-Path $Root 'src\common'
@@ -128,6 +134,8 @@ $headers = @()
 if (Test-Path -LiteralPath $common) { $headers += @(Get-ChildItem -LiteralPath $common -Filter *.h -File) }
 $srvHdr = Join-Path $Root 'src\server'
 if (Test-Path -LiteralPath $srvHdr) { $headers += @(Get-ChildItem -LiteralPath $srvHdr -Filter *.h -File | Where-Object { $_.Name -ne 'secrets_local.h' }) }
+$cliHdr = Join-Path $Root 'src\client'
+if (Test-Path -LiteralPath $cliHdr) { $headers += @(Get-ChildItem -LiteralPath $cliHdr -Filter *.h -File) }
 foreach ($h in $headers) { $old = Join-Path $Build $h.Name; if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
 $slName = 'secrets_local.h'
 $slSrc = Join-Path $Root "src\server\$slName"
@@ -155,6 +163,9 @@ Push-Location $Build
 try {
     # 3) 编译对象
     Run $Gpp @('-c','client_gbk.cpp','-o','client.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'client 编译'
+    if (Test-Path -LiteralPath (Join-Path $Build 'client_splash_gbk.cpp')) {
+        Run $Gpp @('-c','client_splash_gbk.cpp','-o','client_splash.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'client 闪屏模块编译'
+    }
     Run $Gpp @('-c','server_gbk.cpp','-o','server.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server 编译'
     if (Test-Path -LiteralPath (Join-Path $Build 'server_roulette_gbk.cpp')) {
         Run $Gpp @('-c','server_roulette_gbk.cpp','-o','server_roulette.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server 轮盘赌模块编译'
@@ -179,7 +190,9 @@ try {
     Run $Windres (@('--codepage=65001','-i','LanChatServer.rc','-O','coff','-o','server_res.o') + $prep) 'server 资源'
 
     # 5) 链接（先出 build，再用 PowerShell 复制到 dist，绕开中文路径）
-    Run $Gpp (@('client.o','client_res.o','-o',"client_$tagVer.exe") + $libs + @('-std=c++11','-O2','-mwindows','-static','-s')) 'client 链接'
+    $clientObjs = @('client.o')
+    if (Test-Path -LiteralPath (Join-Path $Build 'client_splash.o')) { $clientObjs += 'client_splash.o' }
+    Run $Gpp (@($clientObjs,'client_res.o','-o',"client_$tagVer.exe") + $libs + @('-std=c++11','-O2','-mwindows','-static','-s')) 'client 链接'
     $serverObjs = @('server.o')
     if (Test-Path -LiteralPath (Join-Path $Build 'server_roulette.o')) { $serverObjs += 'server_roulette.o' }
     if (Test-Path -LiteralPath (Join-Path $Build 'server_games.o')) { $serverObjs += 'server_games.o' }
