@@ -161,3 +161,85 @@ void add_log(const string& msg, COLORREF clr = RGB(0, 0, 0), int kind = 0, const
 void watch_handle(SOCKET s, const string& nick, const string& msg);
 void watch_on_disconnect(SOCKET s);
 void watch_cleanup_thread();
+
+// ===== WinHTTP 动态加载（类型/宏/指针，定义在 server.cpp）=====
+typedef PVOID HINTERNET;
+typedef unsigned short INTERNET_PORT;
+#define INTERNET_DEFAULT_HTTP_PORT      80
+#define INTERNET_DEFAULT_HTTPS_PORT     443
+#define WINHTTP_ACCESS_TYPE_DEFAULT_PROXY 0
+#define WINHTTP_NO_PROXY_NAME           NULL
+#define WINHTTP_NO_PROXY_BYPASS         NULL
+#define WINHTTP_NO_REFERER              NULL
+#define WINHTTP_DEFAULT_ACCEPT_TYPES    NULL
+#define WINHTTP_NO_ADDITIONAL_HEADERS   NULL
+#define WINHTTP_NO_REQUEST_DATA         NULL
+#define WINHTTP_FLAG_SECURE             0x00800000
+#define WINHTTP_ADDREQ_FLAG_ADD         0x20000000
+#define WINHTTP_OPTION_SECURE_PROTOCOLS 84
+#define WINHTTP_OPTION_REDIRECT_POLICY  110
+#define WINHTTP_OPTION_SECURITY_FLAGS   31
+#define SECURITY_FLAG_IGNORE_UNKNOWN_CA         0x00000100
+#define SECURITY_FLAG_IGNORE_CERT_DATE_INVALID  0x00002000
+#define SECURITY_FLAG_IGNORE_CERT_CN_INVALID    0x00001000
+#define SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE   0x00000200
+#define WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS 0
+
+typedef HINTERNET (WINAPI *pWinHttpOpen)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
+typedef HINTERNET (WINAPI *pWinHttpConnect)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
+typedef HINTERNET (WINAPI *pWinHttpOpenRequest)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR*, DWORD);
+typedef BOOL (WINAPI *pWinHttpSetOption)(HINTERNET, DWORD, LPVOID, DWORD);
+typedef BOOL (WINAPI *pWinHttpSetTimeouts)(HINTERNET, int, int, int, int);
+typedef BOOL (WINAPI *pWinHttpSendRequest)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_PTR);
+typedef BOOL (WINAPI *pWinHttpReceiveResponse)(HINTERNET, LPVOID);
+typedef BOOL (WINAPI *pWinHttpQueryDataAvailable)(HINTERNET, LPDWORD);
+typedef BOOL (WINAPI *pWinHttpReadData)(HINTERNET, LPVOID, DWORD, LPDWORD);
+typedef BOOL (WINAPI *pWinHttpCloseHandle)(HINTERNET);
+typedef BOOL (WINAPI *pWinHttpAddRequestHeaders)(HINTERNET, LPCWSTR, DWORD, DWORD);
+typedef BOOL (WINAPI *pWinHttpQueryHeaders)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD, LPVOID);
+
+extern pWinHttpOpen _WinHttpOpen;
+extern pWinHttpConnect _WinHttpConnect;
+extern pWinHttpOpenRequest _WinHttpOpenRequest;
+extern pWinHttpSetOption _WinHttpSetOption;
+extern pWinHttpSetTimeouts _WinHttpSetTimeouts;
+extern pWinHttpSendRequest _WinHttpSendRequest;
+extern pWinHttpReceiveResponse _WinHttpReceiveResponse;
+extern pWinHttpQueryDataAvailable _WinHttpQueryDataAvailable;
+extern pWinHttpReadData _WinHttpReadData;
+extern pWinHttpCloseHandle _WinHttpCloseHandle;
+extern pWinHttpAddRequestHeaders _WinHttpAddRequestHeaders;
+extern pWinHttpQueryHeaders _WinHttpQueryHeaders;
+
+// ===== Supabase 密钥回退（真实值见 gitignored secrets_local.h）=====
+#if defined(__has_include)
+#  if __has_include("secrets_local.h")
+#    include "secrets_local.h"
+#    define LC_SECRETS_LOCAL 1
+#  endif
+#endif
+#ifndef LC_SECRETS_LOCAL
+static const unsigned char SB_KEY_ENC[] = {0};
+static const int SB_KEY_LEN = 0;
+static const unsigned char SB_CT_ENC[] = {0};
+static const int SB_CT_LEN = 0;
+static const char* SB_URL_2 = "";
+#endif
+
+// 编码 / JSON / WinHTTP 辅助（定义在 server.cpp）
+string utf8_to_gbk(const string& utf8);
+string gbk_to_utf8(const string& gbk);
+string url_encode(const string& s);
+string json_escape(const string& s);
+string json_get_string(const string& json, const string& key, size_t start = 0);
+bool load_winhttp_srv();
+
+// Supabase 桥接入口（定义在 server_supabase.cpp）
+void sb_init();
+bool sb_auth(const string& mode, const string& email, const string& pwd, const string& wantNick, string* out_nick, string* out_token, string* out_uid, string* out_err);
+void sb_bind_account(const string& nick, const string& uid, const string& token);
+void sb_unbind_account(const string& nick);
+string sb_token_of(const string& nick);
+string sb_history(const string& room, const string& beforeId, const string& bearer);
+string sb_hist_lines(const string& js);
+void sb_enqueue_message(const string& nick, const string& room, const string& text);

@@ -109,6 +109,12 @@ if (Test-Path -LiteralPath $wtSrc) {
     [IO.File]::WriteAllText((Join-Path $Build 'server_watch_gbk.cpp'), [IO.File]::ReadAllText($wtSrc, [Text.Encoding]::UTF8), $gbk)
     Log '转码 server_watch.cpp -> build\server_watch_gbk.cpp'
 }
+# v9.0.4 M3：Supabase 桥接文件同样转码
+$sbSrc = Join-Path $Root 'src\server\server_supabase.cpp'
+if (Test-Path -LiteralPath $sbSrc) {
+    [IO.File]::WriteAllText((Join-Path $Build 'server_supabase_gbk.cpp'), [IO.File]::ReadAllText($sbSrc, [Text.Encoding]::UTF8), $gbk)
+    Log '转码 server_supabase.cpp -> build\server_supabase_gbk.cpp'
+}
 # v9.0.4：头文件（公共协议 protocol.h、本机私有密钥 secrets_local.h）同样转成 GBK 副本放到 build\。
 # 先清掉上一次的副本，避免源文件已删除时 build\ 里还残留旧副本而被误编进去。
 $common = Join-Path $Root 'src\common'
@@ -153,6 +159,9 @@ try {
     if (Test-Path -LiteralPath (Join-Path $Build 'server_watch_gbk.cpp')) {
         Run $Gpp @('-c','server_watch_gbk.cpp','-o','server_watch.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server 一起看模块编译'
     }
+    if (Test-Path -LiteralPath (Join-Path $Build 'server_supabase_gbk.cpp')) {
+        Run $Gpp @('-c','server_supabase_gbk.cpp','-o','server_supabase.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server Supabase 模块编译'
+    }
 
     # 4) 资源
     $prep = @("--preprocessor=$Gcc",'--preprocessor-arg=-E','--preprocessor-arg=-xc++','--preprocessor-arg=-DRC_INVOKED','-I.')
@@ -166,6 +175,7 @@ try {
     if (Test-Path -LiteralPath (Join-Path $Build 'server_roulette.o')) { $serverObjs += 'server_roulette.o' }
     if (Test-Path -LiteralPath (Join-Path $Build 'server_games.o')) { $serverObjs += 'server_games.o' }
     if (Test-Path -LiteralPath (Join-Path $Build 'server_watch.o')) { $serverObjs += 'server_watch.o' }
+    if (Test-Path -LiteralPath (Join-Path $Build 'server_supabase.o')) { $serverObjs += 'server_supabase.o' }
     Run $Gpp (@($serverObjs,'server_res.o','-o',"server_$tagVer.exe") + $libs + @('-std=c++11','-O2','-mwindows','-static','-s')) 'server 链接'
 
     Copy-Item "client_$tagVer.exe" (Join-Path $Dist "client_$tagVer.exe") -Force
