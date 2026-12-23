@@ -5242,7 +5242,23 @@ static void force_main_foreground(HWND h) {
     SetActiveWindow(h);
     if (attached) AttachThreadInput(curTid, fgTid, FALSE);
 }
+// v9.0.4 M6：崩溃异常记录（exe 同目录 server_crash.log），best-effort
+static LONG WINAPI srv_crash_filter(EXCEPTION_POINTERS* ep) {
+    char mod[MAX_PATH]; GetModuleFileNameA(NULL, mod, MAX_PATH);
+    string p = mod; size_t sl = p.find_last_of("\\/"); if (sl != string::npos) p = p.substr(0, sl + 1);
+    FILE* f = fopen((p + "server_crash.log").c_str(), "a");
+    if (f) {
+        SYSTEMTIME st; GetLocalTime(&st);
+        DWORD code = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+        void* addr = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionAddress : NULL;
+        fprintf(f, "[%04d-%02d-%02d %02d:%02d:%02d] 崩溃 异常码=0x%08X 地址=%p PID=%lu\n",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, code, addr, GetCurrentProcessId());
+        fclose(f);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int nS) {
+    SetUnhandledExceptionFilter(srv_crash_filter);
     HANDLE hOnce = CreateMutexA(NULL, TRUE, "LanChatServer_Single_v890");
     if (hOnce && GetLastError() == ERROR_ALREADY_EXISTS) {
         MessageBoxA(NULL, "服务器已经在运行了。\n请到系统托盘右键「退出」旧的那个，或直接使用已打开的服务器窗口。", "局域网聊天服务器", MB_OK | MB_ICONINFORMATION);
