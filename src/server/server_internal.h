@@ -243,3 +243,17 @@ string sb_token_of(const string& nick);
 string sb_history(const string& room, const string& beforeId, const string& bearer);
 string sb_hist_lines(const string& js);
 void sb_enqueue_message(const string& nick, const string& room, const string& text);
+
+// ===== AI 调用段共享全局（定义在 server.cpp）=====
+extern string g_ai_api_key;
+extern string g_ai_system;
+struct AIContext { vector<pair<string, string>> history; time_t last_active; };
+extern map<string, AIContext> g_ai_contexts;
+extern mutex g_ai_ctx_mutex;
+extern map<string, bool> g_ai_stop;
+extern mutex g_ai_stop_mutex;
+extern map<string, RoomInfo> rooms_map;
+
+// ===== AI 调用段入口（定义在 server_ai.cpp）=====
+string http_post(const string& host, const string& path, const string& body, const string& content_type, const string& auth_header = "");
+string ask_ai_with_context(const string& question, const string& nick, SOCKET requester);
