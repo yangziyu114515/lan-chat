@@ -91,11 +91,19 @@ foreach ($name in @('client','server')) {
     [IO.File]::WriteAllText($dst, [IO.File]::ReadAllText($src, [Text.Encoding]::UTF8), $gbk)
     Log "转码 $name.cpp -> build\$($name)_gbk.cpp"
 }
+# v9.0.4 M3：服务器拆分出的轮盘赌规则文件同样转码到 build\
+$rtSrc = Join-Path $Root 'src\server\server_roulette.cpp'
+if (Test-Path -LiteralPath $rtSrc) {
+    [IO.File]::WriteAllText((Join-Path $Build 'server_roulette_gbk.cpp'), [IO.File]::ReadAllText($rtSrc, [Text.Encoding]::UTF8), $gbk)
+    Log '转码 server_roulette.cpp -> build\server_roulette_gbk.cpp'
+}
 # v9.0.4：头文件（公共协议 protocol.h、本机私有密钥 secrets_local.h）同样转成 GBK 副本放到 build\。
 # 先清掉上一次的副本，避免源文件已删除时 build\ 里还残留旧副本而被误编进去。
 $common = Join-Path $Root 'src\common'
 $headers = @()
 if (Test-Path -LiteralPath $common) { $headers += @(Get-ChildItem -LiteralPath $common -Filter *.h -File) }
+$srvHdr = Join-Path $Root 'src\server'
+if (Test-Path -LiteralPath $srvHdr) { $headers += @(Get-ChildItem -LiteralPath $srvHdr -Filter *.h -File | Where-Object { $_.Name -ne 'secrets_local.h' }) }
 foreach ($h in $headers) { $old = Join-Path $Build $h.Name; if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
 $slName = 'secrets_local.h'
 $slSrc = Join-Path $Root "src\server\$slName"
@@ -124,6 +132,9 @@ try {
     # 3) 编译对象
     Run $Gpp @('-c','client_gbk.cpp','-o','client.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'client 编译'
     Run $Gpp @('-c','server_gbk.cpp','-o','server.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server 编译'
+    if (Test-Path -LiteralPath (Join-Path $Build 'server_roulette_gbk.cpp')) {
+        Run $Gpp @('-c','server_roulette_gbk.cpp','-o','server_roulette.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server 轮盘赌模块编译'
+    }
 
     # 4) 资源
     $prep = @("--preprocessor=$Gcc",'--preprocessor-arg=-E','--preprocessor-arg=-xc++','--preprocessor-arg=-DRC_INVOKED','-I.')
@@ -133,7 +144,9 @@ try {
 
     # 5) 链接（先出 build，再用 PowerShell 复制到 dist，绕开中文路径）
     Run $Gpp (@('client.o','client_res.o','-o',"client_$tagVer.exe") + $libs + @('-std=c++11','-O2','-mwindows','-static','-s')) 'client 链接'
-    Run $Gpp (@('server.o','server_res.o','-o',"server_$tagVer.exe") + $libs + @('-std=c++11','-O2','-mwindows','-static','-s')) 'server 链接'
+    $serverObjs = @('server.o')
+    if (Test-Path -LiteralPath (Join-Path $Build 'server_roulette.o')) { $serverObjs += 'server_roulette.o' }
+    Run $Gpp (@($serverObjs,'server_res.o','-o',"server_$tagVer.exe") + $libs + @('-std=c++11','-O2','-mwindows','-static','-s')) 'server 链接'
 
     Copy-Item "client_$tagVer.exe" (Join-Path $Dist "client_$tagVer.exe") -Force
     Copy-Item "server_$tagVer.exe" (Join-Path $Dist "server_$tagVer.exe") -Force
