@@ -12,7 +12,8 @@ LanChat 统一构建脚本（MinGW-w64 GCC 16.2 / MSYS2）
 [CmdletBinding()]
 param(
     [string]$Version = '8.9.9.0',
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$SkipTests
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -147,6 +148,15 @@ foreach ($h in $headers) {
     $dst = Join-Path $Build $h.Name
     [IO.File]::WriteAllText($dst, [IO.File]::ReadAllText($h.FullName, [Text.Encoding]::UTF8), $gbk)
     Log "转码 $($h.Name) -> build\"
+}
+
+# M7 门禁：打包前先跑纯逻辑自动测试，任一失败则停止（-SkipTests 可跳过）。
+if (-not $SkipTests) {
+    Log '运行纯逻辑自动测试...'
+    & (Join-Path $Root 'tools\run_tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw "纯逻辑测试未通过，停止打包（exit=$LASTEXITCODE）" }
+} else {
+    Log '已按 -SkipTests 跳过纯逻辑测试'
 }
 
 # 2) 资源（rc + ico 复制到 build，相对路径处理）

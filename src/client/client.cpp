@@ -5272,6 +5272,7 @@ void handle_dl_message(const string& msg) {
             string final_save = save_path;
             if (dl_move_part_to_save(part_path, final_save, name)) {
                 register_media_path(name, final_save);
+                lc_log("file", "接收文件完成: " + name + " (" + to_string(total) + " 字节)");
                 UploadProgressMsg* up = new UploadProgressMsg(); up->file_id = fid; up->name = name; up->pct = 100; up->done = true; up->size = total;
                 if (g_hwnd) PostMessageA(g_hwnd, WM_DOWNLOAD_PROGRESS, 0, (LPARAM)up); else delete up;
             } else {
@@ -5324,6 +5325,7 @@ void send_file_by_path(const string& p) {
         return;
     }
     string nm = p; size_t ps = nm.find_last_of("\\/"); if (ps != string::npos) nm = nm.substr(ps + 1);
+    lc_log("file", "发送文件: " + nm + " (" + to_string(file_size) + " 字节)");
     if (file_size < CHUNK_SIZE) {
         ifstream sf(p, ios::binary); string d((istreambuf_iterator<char>(sf)), istreambuf_iterator<char>()); sf.close();
         string pre = LC_TAG_FILE; string l = nm; for (char& ch : l) ch = tolower(ch);
@@ -8924,6 +8926,7 @@ static void room_pick(int idx) {
     }
     current_room = new_room;
     send_msg(LC_TAG_JOINROOM + current_room);
+    lc_log("room", "进入房间: " + current_room);
     g_hist_last_id.clear(); g_hist_busy = false;
     inline_voice_stop();
     g_group_messages.clear(); recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE);
@@ -11015,6 +11018,7 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 void game_open() {
     if (g_game_wnd) { SetForegroundWindow(g_game_wnd); return; }
     if (!connected) { notice(g_hwnd, "游戏空间", "还没连上服务器，先连接再进游戏空间。", NOTICE_INFO); return; }
+    lc_log("game", "打开游戏空间");
     if (!g_game_cls) {
         WNDCLASSEXA wc = { 0 };
         wc.cbSize = sizeof(wc);
