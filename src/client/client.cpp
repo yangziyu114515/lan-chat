@@ -62,7 +62,8 @@ struct UploadProgressMsg { string file_id; string name; int pct; bool done; long
 #define WM_CLIPBOARDUPDATE 0x031D
 #endif
 // ============ 版本配置 ============
-#define MY_VERSION "9.0.3"
+#include "protocol.h"
+#define MY_VERSION "9.0.4"
 #define GITEE_OWNER "yangziyu114515"
 #define GITEE_REPO  "lan-chat"
 // ============ WinHTTP 动态加载 ============
@@ -491,16 +492,16 @@ void reg_thread_func(string ip, int port, string nick, string pwd) {
         if (connect(ts, (struct sockaddr*)&a, sizeof(a)) != 0) err = "连不上服务器，检查地址和端口。";
         else {
             string w = tmp_recv(ts);
-            if (w.find("[WELCOME]") != 0) err = "服务器应答异常。";
+            if (w.find(LC_TAG_WELCOME) != 0) err = "服务器应答异常。";
             else {
-                tmp_send(ts, "[ACC_REG]" + nick + "|" + pwd);
+                tmp_send(ts, LC_TAG_ACC_REG + nick + "|" + pwd);
                 string r = tmp_recv(ts);
-                if (r.find("[AUTH_OK]") == 0) {
+                if (r.find(LC_TAG_AUTH_OK) == 0) {
                     closesocket(ts);
                     PostMessageA(g_hwnd, WM_ACCT_RESULT, 1, (LPARAM)new string("注册成功，现在点「连接」就能用这个昵称登录。"));
                     return;
                 }
-                if (r.find("[AUTH_FAIL]") == 0) err = "注册失败：" + r.substr(11);
+                if (r.find(LC_TAG_AUTH_FAIL) == 0) err = "注册失败：" + r.substr(11);
                 else err = "注册失败：服务器没有正常回应。";
             }
         }
@@ -3236,7 +3237,7 @@ static void watch_upsert_card(const string& room, const string& host, const stri
 }
 static void watch_join(const GroupMessage& m) {
     if (m.watch_state == 3) return;
-    send_msg("[WATCH_JOIN]" + m.watch_room + "|" + my_nickname);
+    send_msg(LC_TAG_WATCH_JOIN + m.watch_room + "|" + my_nickname);
     g_watch.active = true; g_watch.is_host = false; g_watch.joined = true;
     g_watch.room = m.watch_room; g_watch.host = m.watch_host; g_watch.file_id = m.watch_file; g_watch.name = m.watch_name;
     g_watch.pos_ms = m.watch_pos; g_watch.playing = (m.watch_state == 1);
@@ -3245,13 +3246,13 @@ static void watch_join(const GroupMessage& m) {
 }
 static void watch_end(const GroupMessage& m) {
     if (m.watch_state == 3) return;
-    send_msg("[WATCH_END]" + m.watch_room + "|" + m.watch_host);
+    send_msg(LC_TAG_WATCH_END + m.watch_room + "|" + m.watch_host);
 }
 void watch_on_server_msg(const string& msg) {
     size_t br = msg.find(']');
     if (br == string::npos) return;
     string tag = msg.substr(0, br + 1), payload = msg.substr(br + 1);
-    if (tag == "[WATCH_START]") {
+    if (tag == LC_TAG_WATCH_START) {
         vector<string> f = wch_split(payload, '|');
         if (f.size() < 7) return;
         string room = f[0]; if (room != current_room) return;
@@ -3263,7 +3264,7 @@ void watch_on_server_msg(const string& msg) {
         g_watch.duration = dur; g_watch.pos_ms = 0; g_watch.playing = false; g_watch.is_host = self; g_watch.joined = self;
         return;
     }
-    if (tag == "[WATCH_STATE]") {
+    if (tag == LC_TAG_WATCH_STATE) {
         vector<string> f = wch_split(payload, '|');
         if (f.size() < 8) return;
         string room = f[0]; if (room != current_room) return;
@@ -3285,7 +3286,7 @@ void watch_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (tag == "[WATCH_CTRL]") {
+    if (tag == LC_TAG_WATCH_CTRL) {
         vector<string> f = wch_split(payload, '|');
         if (f.size() < 8) return;
         string room = f[0]; if (room != current_room) return;
@@ -3308,21 +3309,21 @@ void watch_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (tag == "[WATCH_JOIN]") {
+    if (tag == LC_TAG_WATCH_JOIN) {
         vector<string> f = wch_split(payload, '|');
         if (f.size() < 2 || f[0] != current_room) return;
         int idx = watch_find_active_card(f[0]);
         if (idx >= 0) { g_group_messages[idx].watch_members++; g_group_messages[idx].height_cached = false; watch_refresh_canvas(); }
         return;
     }
-    if (tag == "[WATCH_LEAVE]") {
+    if (tag == LC_TAG_WATCH_LEAVE) {
         vector<string> f = wch_split(payload, '|');
         if (f.size() < 2 || f[0] != current_room) return;
         int idx = watch_find_active_card(f[0]);
         if (idx >= 0) { if (g_group_messages[idx].watch_members > 1) g_group_messages[idx].watch_members--; g_group_messages[idx].height_cached = false; watch_refresh_canvas(); }
         return;
     }
-    if (tag == "[WATCH_END]") {
+    if (tag == LC_TAG_WATCH_END) {
         vector<string> f = wch_split(payload, '|');
         if (f.size() < 2 || f[0] != current_room) return;
         int idx = watch_find_active_card(f[0]);
@@ -3330,7 +3331,7 @@ void watch_on_server_msg(const string& msg) {
         if (g_watch.active && g_watch.room == f[0]) { g_watch.active = false; g_watch.joined = false; g_watch.is_host = false; }
         return;
     }
-    if (tag == "[WATCH_ERR]") {
+    if (tag == LC_TAG_WATCH_ERR) {
         notice(g_hwnd, "一起看", payload.c_str(), 0);
         if (g_watch.active) { g_watch.active = false; g_watch.joined = false; watch_refresh_canvas(); }
         return;
@@ -3342,7 +3343,7 @@ string media_lookup(const string& name);
 static void watch_host_report(const string& action, long long pos, float rate, float vol) {
     if (!g_watch.active || !g_watch.is_host) return;
     g_watch.seq++;
-    string m = "[WATCH_CTRL]" + g_watch.room + "|" + g_watch.host + "|" + to_string(g_watch.seq) + "|" + action + "|"
+    string m = LC_TAG_WATCH_CTRL + g_watch.room + "|" + g_watch.host + "|" + to_string(g_watch.seq) + "|" + action + "|"
              + to_string(pos) + "|" + to_string(rate) + "|" + to_string(vol) + "|" + to_string((long long)time(0));
     send_msg(m);
 }
@@ -3369,7 +3370,7 @@ static bool watch_pick_and_start() {
     g_watch.size = size; g_watch.duration = 0; g_watch.pos_ms = 0; g_watch.playing = false;
     g_watch.rate = 1.0f; g_watch.volume = 1.0f; g_watch.seq = 0;
     g_watch_join_opening = true;
-    send_msg("[WATCH_START]" + current_room + "|" + my_nickname + "|" + name + "|" + name + "|" + to_string(size) + "|0|");
+    send_msg(LC_TAG_WATCH_START + current_room + "|" + my_nickname + "|" + name + "|" + name + "|" + to_string(size) + "|0|");
     open_media_player(path, name, kind);
     return true;
 }
@@ -3592,7 +3593,7 @@ LRESULT CALLBACK GroupCanvasProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (hMem) { char* p = (char*)GlobalLock(hMem); memcpy(p, text.c_str(), text.length() + 1); GlobalUnlock(hMem); SetClipboardData(CF_TEXT, hMem); }
                     CloseClipboard();
                 }
-            } else if (cmd == 7003) { send_msg("[RECALL]" + gm.msg_id); }
+            } else if (cmd == 7003) { send_msg(LC_TAG_RECALL + gm.msg_id); }
             else if (cmd == 7005) {
                 g_editing_msg_id = gm.msg_id;
                 SetWindowTextA(g_input, gm.content.c_str());
@@ -4221,14 +4222,14 @@ void check_clipboard_image() {
                 if (of) {
                     of.write(file_data.c_str(), file_data.length()); of.close();
                     string file_id = to_string(time(0)) + "_" + to_string(rand() % 10000); g_upload_files[file_id] = fname;
-                    send_msg("[UPLOAD_START]" + file_id + "|" + ("clipboard_" + to_string(time(0)) + ".bmp") + "|" + to_string(file_data.length()));
+                    send_msg(LC_TAG_UPLOAD_START + file_id + "|" + ("clipboard_" + to_string(time(0)) + ".bmp") + "|" + to_string(file_data.length()));
                     thread([file_id, file_data]() {
                         int total_chunks = (file_data.length() + CHUNK_SIZE - 1) / CHUNK_SIZE;
                         for (int i = 0; i < total_chunks; i++) {
                             int offset = i * CHUNK_SIZE; int len = min(CHUNK_SIZE, (int)file_data.length() - offset);
-                            string chunk = file_data.substr(offset, len); send_msg("[UPLOAD_CHUNK]" + file_id + "|" + to_string(i) + "|" + to_string(len) + "\n" + chunk); Sleep(10);
+                            string chunk = file_data.substr(offset, len); send_msg(LC_TAG_UPLOAD_CHUNK + file_id + "|" + to_string(i) + "|" + to_string(len) + "\n" + chunk); Sleep(10);
                         }
-                        send_msg("[UPLOAD_END]" + file_id);
+                        send_msg(LC_TAG_UPLOAD_END + file_id);
                     }).detach();
                 }
             } else CloseClipboard();
@@ -4363,7 +4364,7 @@ void hist_request_next() {
     if (!g_account_bound) { notice(g_hwnd, "提示", "云端历史要先登录云端账号。\n\n连上服务器后点「账号」登录即可。", NOTICE_INFO); return; }
     if (g_hist_busy) return;
     g_hist_busy = true;
-    send_msg("[HIST_REQ]" + current_room + "|" + g_hist_last_id);
+    send_msg(LC_TAG_HIST_REQ + current_room + "|" + g_hist_last_id);
     SetWindowTextA(g_status_label, "  正在读取云端历史...");
 }
 // ==================== v9.0-alpha 游戏空间（前置声明） ====================
@@ -4440,28 +4441,41 @@ vector<pair<string,string> > g_game_priv_queue;
 bool g_game_priv_showing = false;
 void game_show_priv_queue();
 
+string g_server_version;   // v9.0.4 M2: 握手应答里带回的服务器版本
 void on_message(const string& msg_in) {
     string msg = msg_in;
     // ================= 1. 底层控制与系统指令 =================
-    if (msg == "[BANNED]") { notice(g_hwnd, "封禁", "你的 IP 已被服务器封禁。", NOTICE_ERROR); running = false; return; }
-    if (msg == "[PING]") { send_msg("[PONG]"); return; }
-    if (msg == "[PONG]") return;
-    if (msg.find("[BIND_OK]") == 0) {
+    if (msg == LC_TAG_BANNED) { notice(g_hwnd, "封禁", "你的 IP 已被服务器封禁。", NOTICE_ERROR); running = false; return; }
+    if (msg == LC_TAG_PING) { send_msg(LC_TAG_PONG); return; }
+    if (msg == LC_TAG_PONG) return;
+    // v9.0.4 M2: 握手应答 LC_TAG_HELLO_OK + 服务器版本 + "|" + 协议版本；两端版本不一致时在聊天里提示一次
+    if (msg.find(LC_TAG_HELLO_OK) == 0) {
+        string rest = msg.substr(strlen(LC_TAG_HELLO_OK));
+        string sv = rest; size_t bar = rest.find("|");
+        if (bar != string::npos) sv = rest.substr(0, bar);
+        g_server_version = sv;
+        if (!sv.empty() && compare_version(sv, MY_VERSION) != 0) {
+            string note = "[系统] 已连接的服务器为 v" + sv + "，本客户端为 v" MY_VERSION + "，两端版本不一致，部分功能可能不可用，建议更新到同一版本";
+            add_group_message("系统", note, false, true, false, RGB(255, 160, 60));
+        }
+        return;
+    }
+    if (msg.find(LC_TAG_BIND_OK) == 0) {
         g_account_bound = true;
         string dn = msg.substr(9); (void)dn;
         PostMessageA(g_hwnd, WM_USER + 103, 1, 0); return;
     }
-    if (msg.find("[BIND_FAIL]") == 0) {
+    if (msg.find(LC_TAG_BIND_FAIL) == 0) {
         string r = msg.substr(11);
         char* cp = new char[r.length() + 1]; strcpy(cp, r.c_str());
         PostMessageA(g_hwnd, WM_USER + 103, 0, (LPARAM)cp); return;
     }
-    if (msg.find("[HIST_DATA]") == 0) { on_hist_data(msg.substr(11)); return; }
-    if (msg == "[UNBIND_OK]") {
+    if (msg.find(LC_TAG_HIST_DATA) == 0) { on_hist_data(msg.substr(11)); return; }
+    if (msg == LC_TAG_UNBIND_OK) {
         g_account_bound = false;
         PostMessageA(g_hwnd, WM_USER + 107, 0, 0); return;
     }
-    if (msg == "[SERVER_SHUTDOWN]") {
+    if (msg == LC_TAG_SERVER_SHUTDOWN) {
         connected = false; add_group_message("系统", "[系统] 服务器已关闭", false, true, false, RGB(255, 80, 80));
         PostMessageA(g_hwnd, WM_SERVER_CLOSED, 0, 0); return;
     }
@@ -4472,22 +4486,22 @@ void on_message(const string& msg_in) {
     // ================= 2. AI 相关指令 =================
     if (msg.find("[GAME_") == 0 || msg.find("[RT_") == 0) { game_on_server_msg(msg); return; }
     if (msg.find("[WATCH_") == 0) { watch_on_server_msg(msg); return; }
-    if (msg == "[AI_STREAM_START]") { start_ai_stream(); return; }
-    if (msg.find("[AI_STREAM_CHUNK]") == 0) { append_ai_stream_chunk(msg.substr(17)); return; }
-    if (msg == "[AI_STREAM_END]") { end_ai_stream(); return; }
-    if (msg.find("[AI_TOOL_START]") == 0) {
+    if (msg == LC_TAG_AI_STREAM_START) { start_ai_stream(); return; }
+    if (msg.find(LC_TAG_AI_STREAM_CHUNK) == 0) { append_ai_stream_chunk(msg.substr(17)); return; }
+    if (msg == LC_TAG_AI_STREAM_END) { end_ai_stream(); return; }
+    if (msg.find(LC_TAG_AI_TOOL_START) == 0) {
         string rest = msg.substr(15); size_t p = rest.find("|");
         string name = (p != string::npos) ? rest.substr(0, p) : rest;
         string args = (p != string::npos) ? rest.substr(p + 1) : "";
         add_ai_tool_msg(name, args); return;
     }
-    if (msg.find("[AI_TOOL_END]") == 0) {
+    if (msg.find(LC_TAG_AI_TOOL_END) == 0) {
         string rest = msg.substr(13); size_t p = rest.find("|");
         string res = (p != string::npos) ? rest.substr(p + 1) : "";
         update_ai_tool_end(res); return;
     }
-    if (msg.find("[AI_RESP]") == 0) { add_ai_message("AI", msg.substr(9)); g_ai_waiting = false; set_ai_status(""); update_ai_send_stop_ui(); return; }
-    if (msg.find("[UPLOAD_ACK]") == 0) {
+    if (msg.find(LC_TAG_AI_RESP) == 0) { add_ai_message("AI", msg.substr(9)); g_ai_waiting = false; set_ai_status(""); update_ai_send_stop_ui(); return; }
+    if (msg.find(LC_TAG_UPLOAD_ACK) == 0) {
         string rest = msg.substr(12);
         size_t p = rest.find("|");
         if (p != string::npos) {
@@ -4498,7 +4512,7 @@ void on_message(const string& msg_in) {
         }
         return;
     }
-    if (msg.find("[UPLOAD_NACK]") == 0) {
+    if (msg.find(LC_TAG_UPLOAD_NACK) == 0) {
         string id = msg.substr(13);
         { lock_guard<mutex> lk(g_up_mutex); g_up_nack.insert(id); }
         g_up_cv.notify_all();
@@ -4507,7 +4521,7 @@ void on_message(const string& msg_in) {
     // v9.0.2 M3: 服务器→客户端下行分片 [DL_*]
     if (msg.find("[DL_") == 0) { handle_dl_message(msg); return; }
     // ================= 3. 列表与状态同步 =================
-    if (msg.find("[USERS2]") == 0) {
+    if (msg.find(LC_TAG_USERS2) == 0) {
         string d = msg.substr(8); g_user_rows.clear(); size_t pos;
         while ((pos = d.find(",")) != string::npos) {
             string u = d.substr(0, pos); d.erase(0, pos + 1);
@@ -4526,7 +4540,7 @@ void on_message(const string& msg_in) {
         rebuild_user_list();
         return;
     }
-    if (msg.find("[USERS]") == 0) {
+    if (msg.find(LC_TAG_USERS) == 0) {
         string d = msg.substr(7); g_user_rows.clear(); size_t pos;
         while ((pos = d.find(",")) != string::npos) {
             string u = d.substr(0, pos); d.erase(0, pos + 1);
@@ -4537,7 +4551,7 @@ void on_message(const string& msg_in) {
         rebuild_user_list();
         return;
     }
-    if (msg.find("[ROOMS]") == 0) {
+    if (msg.find(LC_TAG_ROOMS) == 0) {
         string d = msg.substr(7); rooms.clear(); SendMessageA(g_room_cb, CB_RESETCONTENT, 0, 0); size_t pos;
         while ((pos = d.find(",")) != string::npos) {
             string r = d.substr(0, pos);
@@ -4546,8 +4560,8 @@ void on_message(const string& msg_in) {
         }
         SendMessageA(g_room_cb, CB_SETCURSEL, 0, 0); update_room_combo_show(); return;
     }
-    if (msg.find("[JOIN_FAIL]") == 0) { notice(g_hwnd, "错误", ("进房失败: " + msg.substr(11)).c_str(), NOTICE_ERROR); return; }
-    if (msg.find("[ROOMDEL]") == 0) {
+    if (msg.find(LC_TAG_JOIN_FAIL) == 0) { notice(g_hwnd, "错误", ("进房失败: " + msg.substr(11)).c_str(), NOTICE_ERROR); return; }
+    if (msg.find(LC_TAG_ROOMDEL) == 0) {
         string deleted_room = msg.substr(9);
         for (auto it = rooms.begin(); it != rooms.end(); ++it) if (*it == deleted_room) { rooms.erase(it); break; }
         SendMessageA(g_room_cb, CB_RESETCONTENT, 0, 0); for (auto& r : rooms) SendMessageA(g_room_cb, CB_ADDSTRING, 0, (LPARAM)r.c_str());
@@ -4555,7 +4569,7 @@ void on_message(const string& msg_in) {
         add_group_message("系统", "[系统] 房间 '" + deleted_room + "' 已被删除", false, true, false, RGB(255, 180, 0)); update_room_combo_show(); return;
     }
     // ================= 4. 特殊内容：撤回、文件、公告 =================
-    if (msg.find("[RECALLED]") == 0) {
+    if (msg.find(LC_TAG_RECALLED) == 0) {
         string msg_id = msg.substr(10);
         for (auto& m : g_group_messages) {
             if (m.msg_id == msg_id) {
@@ -4565,7 +4579,7 @@ void on_message(const string& msg_in) {
         recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE); return;
     }
     // v8.9.9 消息编辑回执：[EDITED]msg_id|新内容
-    if (msg.find("[EDITED]") == 0) {
+    if (msg.find(LC_TAG_EDITED) == 0) {
         string body = msg.substr(8);
         size_t bar = body.find('|');
         if (bar != string::npos) {
@@ -4594,7 +4608,7 @@ void on_message(const string& msg_in) {
             msg = msg.substr(cut + 1);
         }
     }
-        if (msg.find("[FILE]") == 0 || msg.find("[IMAGE]") == 0) {
+        if (msg.find(LC_TAG_FILE) == 0 || msg.find(LC_TAG_IMAGE) == 0) {
         size_t ne = msg.find("\n");
         if (ne == string::npos) return;   // 残缺的文件包：丢掉，绝不当文本显示
         if (ne != string::npos) {
@@ -4632,14 +4646,14 @@ void on_message(const string& msg_in) {
         flash_window(); mark_unread(); return;
     }
     if (msg.find("[SYSTEM] 已切换: ") == 0) return;
-    if (msg.find("[UPLOAD_PROGRESS]") == 0 || msg.find("[UPLOAD_ACK]") == 0 || msg.find("[UPLOAD_NACK]") == 0
-        || msg.find("[UPLOAD_START]") == 0 || msg.find("[UPLOAD_CHUNK]") == 0 || msg.find("[UPLOAD_END]") == 0
-        || msg.find("[UPLOAD_QUERY]") == 0 || msg.find("[DL_") == 0) return;
+    if (msg.find(LC_TAG_UPLOAD_PROGRESS) == 0 || msg.find(LC_TAG_UPLOAD_ACK) == 0 || msg.find(LC_TAG_UPLOAD_NACK) == 0
+        || msg.find(LC_TAG_UPLOAD_START) == 0 || msg.find(LC_TAG_UPLOAD_CHUNK) == 0 || msg.find(LC_TAG_UPLOAD_END) == 0
+        || msg.find(LC_TAG_UPLOAD_QUERY) == 0 || msg.find("[DL_") == 0) return;
     // 大文件上传完成后服务端回给发送方的系统提示：本地进度气泡已转成可双击播放的文件气泡，不再重复显示
     if (msg.find("[系统] 文件上传完成:") == 0) return;
     // ==================== v8.9.5 新协议 ====================
     // 1) 消息回执：服务器确认收到自己发出的某条消息
-    if (msg.find("[ACK]") == 0) {
+    if (msg.find(LC_TAG_ACK) == 0) {
         string mid = msg.substr(5);
         for (size_t i = 0; i < g_group_messages.size(); i++) {
             GroupMessage& gm = g_group_messages[i];
@@ -4648,19 +4662,19 @@ void on_message(const string& msg_in) {
         InvalidateRect(g_group_canvas, NULL, TRUE); return;
     }
     // 2) 已读回执：房间里有人看过
-    if (msg.find("[READ]") == 0) {
+    if (msg.find(LC_TAG_READ) == 0) {
         for (size_t i = 0; i < g_group_messages.size(); i++) { if (g_group_messages[i].is_self && g_group_messages[i].send_state == 2) g_group_messages[i].send_state = 3; }
         InvalidateRect(g_group_canvas, NULL, TRUE); return;
     }
     // 3) 动作消息：[EMOTE]昵称|动作
-    if (msg.find("[EMOTE]") == 0) {
+    if (msg.find(LC_TAG_EMOTE) == 0) {
         string body = msg.substr(7); size_t p = body.find('|');
         string who = (p == string::npos) ? string("") : body.substr(0, p);
         string act = (p == string::npos) ? body : body.substr(p + 1);
         add_group_message("系统", "* " + who + " " + act, false, true, false, RGB(130, 130, 140)); return;
     }
     // 4) 引用回复：[Q]id|qid|qsender|excerpt|nick|正文
-    if (msg.find("[Q]") == 0) {
+    if (msg.find(LC_TAG_Q) == 0) {
         string body = msg.substr(3); vector<string> f; size_t sp = 0;
         for (int k = 0; k < 5; k++) { size_t p = body.find('|', sp); if (p == string::npos) break; f.push_back(body.substr(sp, p - sp)); sp = p + 1; }
         if (f.size() == 5) {
@@ -4672,9 +4686,9 @@ void on_message(const string& msg_in) {
         }
     }
     // 5) 语音消息：[VOICE]秒数|字节数\n<wav 二进制>
-    if (msg.find("[VOICE]") == 0) { voice_on_recv(msg); return; }
+    if (msg.find(LC_TAG_VOICE) == 0) { voice_on_recv(msg); return; }
     // 6) v8.9.6 @所有人：[ATALL]id|昵称|正文
-    if (msg.find("[ATALL]") == 0) {
+    if (msg.find(LC_TAG_ATALL) == 0) {
         string body = msg.substr(7);
         size_t q1 = body.find('|');
         size_t q2 = (q1 == string::npos) ? string::npos : body.find('|', q1 + 1);
@@ -4757,7 +4771,7 @@ void recv_thread(SOCKET s) {
         PostMessageA(g_hwnd, WM_SERVER_CLOSED, 0, 0);
     }
 }
-void heartbeat_thread(SOCKET s) { while (running && connected && s == sock) { Sleep(30000); if (connected && s == sock && sock != INVALID_SOCKET) send_msg("[PING]"); } }
+void heartbeat_thread(SOCKET s) { while (running && connected && s == sock) { Sleep(30000); if (connected && s == sock && sock != INVALID_SOCKET) send_msg(LC_TAG_PING); } }
 void connect_thread_func(string ip, int port, string nick, string pwd) {
     sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock == INVALID_SOCKET) { PostMessageA(g_hwnd, WM_USER + 100, 0, 0); return; }
@@ -4769,16 +4783,16 @@ void connect_thread_func(string ip, int port, string nick, string pwd) {
     if (result <= 0) { closesocket(sock); sock = INVALID_SOCKET; PostMessageA(g_hwnd, WM_USER + 100, 0, 0); return; }
     mode = 0; ioctlsocket(sock, FIONBIO, &mode); { int sndt = 3000; setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sndt, sizeof(sndt)); }
     string welcome = recv_msg();
-    if (welcome != "[WELCOME]") { closesocket(sock); sock = INVALID_SOCKET; PostMessageA(g_hwnd, WM_USER + 100, 0, 0); return; }
+    if (welcome != LC_TAG_WELCOME) { closesocket(sock); sock = INVALID_SOCKET; PostMessageA(g_hwnd, WM_USER + 100, 0, 0); return; }
     send_msg("0|" + nick + "|" + pwd);   // server password only; cloud account is bound after connecting
     string auth_result = recv_msg();
-    if (auth_result.find("[AUTH_OK]") == 0) {
+    if (auth_result.find(LC_TAG_AUTH_OK) == 0) {
         if (auth_result.length() > 10) my_nickname = auth_result.substr(10);
         // v8.9.6: 上报协议版本。老服务端会把它当未知标签吞进自己的日志，不会广播，所以是安全的。
-        send_msg("[HELLO]" + string(MY_VERSION));
+        send_msg(LC_TAG_HELLO + string(MY_VERSION));
         PostMessageA(g_hwnd, WM_USER + 101, 0, 0);
     }
-    else if (auth_result.find("[AUTH_FAIL]") == 0) { string reason = auth_result.substr(11); closesocket(sock); sock = INVALID_SOCKET; char* reason_copy = new char[reason.length() + 1]; strcpy(reason_copy, reason.c_str()); PostMessageA(g_hwnd, WM_USER + 102, 0, (LPARAM)reason_copy); }
+    else if (auth_result.find(LC_TAG_AUTH_FAIL) == 0) { string reason = auth_result.substr(11); closesocket(sock); sock = INVALID_SOCKET; char* reason_copy = new char[reason.length() + 1]; strcpy(reason_copy, reason.c_str()); PostMessageA(g_hwnd, WM_USER + 102, 0, (LPARAM)reason_copy); }
     else { closesocket(sock); sock = INVALID_SOCKET; PostMessageA(g_hwnd, WM_USER + 100, 0, 0); }
 }
 bool do_connect() {
@@ -5009,8 +5023,8 @@ void show_account_dialog_mode(HWND owner, int mode) {
             return;
         }
         g_account_register = g_ad_reg;
-        if (g_ad_reg) send_msg("[BINDREG]" + g_acct_email + "|" + g_acct_pwd + "|" + g_acct_nick);
-        else          send_msg("[BIND]" + g_acct_email + "|" + g_acct_pwd);
+        if (g_ad_reg) send_msg(LC_TAG_BINDREG + g_acct_email + "|" + g_acct_pwd + "|" + g_acct_nick);
+        else          send_msg(LC_TAG_BIND + g_acct_email + "|" + g_acct_pwd);
         SetWindowTextA(g_status_label, "  正在登录云端账号...");
     }
 }
@@ -5023,7 +5037,7 @@ void quick_send() {
         if (ms == "/cancel" || ms == "/取消") {
             g_editing_msg_id.clear(); SetWindowTextA(g_input, ""); SetWindowTextA(g_status_label, "  已取消编辑"); return;
         }
-        send_msg("[EDIT]" + g_editing_msg_id + "|" + ms);
+        send_msg(LC_TAG_EDIT + g_editing_msg_id + "|" + ms);
         for (auto& m : g_group_messages) { if (m.msg_id == g_editing_msg_id) { m.content = ms; m.edited = true; m.segments = parse_markdown(ms); m.height_cached = false; break; } }
         g_editing_msg_id.clear(); SetWindowTextA(g_input, ""); SetWindowTextA(g_status_label, "  消息已编辑");
         recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE);
@@ -5042,7 +5056,7 @@ void quick_send() {
     if (ms == "/shrug") { ms = "ˉ\\_(ツ)_/ˉ"; }
     else if (ms.find("/me ") == 0) {
         string act = ms.substr(4);
-        if (!act.empty()) { send_msg("[EMOTE]" + act); add_group_message("系统", "* " + string(my_nickname) + " " + act, false, true, false, RGB(130, 130, 140)); }
+        if (!act.empty()) { send_msg(LC_TAG_EMOTE + act); add_group_message("系统", "* " + string(my_nickname) + " " + act, false, true, false, RGB(130, 130, 140)); }
         SetWindowTextA(g_input, ""); return;
     }
     else if (ms == "/roll" || ms.find("/roll ") == 0) {
@@ -5050,7 +5064,7 @@ void quick_send() {
         if (ms.length() > 6) { int v = atoi(ms.c_str() + 6); if (v >= 2 && v <= 100000) maxn = v; }
         int val = (int)(rand() % maxn) + 1;
         string act = "掷出了 " + to_string(val) + " 点（1-" + to_string(maxn) + "）";
-        send_msg("[EMOTE]" + act);
+        send_msg(LC_TAG_EMOTE + act);
         add_group_message("系统", "* " + string(my_nickname) + " " + act, false, true, false, RGB(130, 130, 140));
         SetWindowTextA(g_input, ""); return;
     }
@@ -5065,7 +5079,7 @@ void quick_send() {
         // v8.9.5 引用回复
         string qid = (g_reply_id == "local") ? string("0") : g_reply_id;
         string tmp = "_p" + to_string(++g_self_seq);
-        send_msg("[QUOTE]" + qid + "|" + g_reply_sender + "|" + g_reply_excerpt + "|" + ms, true);
+        send_msg(LC_TAG_QUOTE + qid + "|" + g_reply_sender + "|" + g_reply_excerpt + "|" + ms, true);
         add_group_message(my_nickname, ms, true, false, false, RGB(150, 150, 150), tmp, g_reply_sender, g_reply_excerpt);
         for (int i = (int)g_group_messages.size() - 1; i >= 0; --i) { if (g_group_messages[i].msg_id == tmp) { g_group_messages[i].send_state = 1; break; } }
         g_reply_id.clear(); g_reply_sender.clear(); g_reply_excerpt.clear();
@@ -5188,7 +5202,7 @@ static void update_download_bubble(const string& file_id, int pct, bool done, co
     }
 }
 void handle_dl_message(const string& msg) {
-    if (msg.find("[DL_START]") == 0) {
+    if (msg.find(LC_TAG_DL_START) == 0) {
         string rest = msg.substr(10); size_t p1 = rest.find("|"), p2 = rest.find("|", p1 + 1);
         if (p1 == string::npos || p2 == string::npos) return;
         string fid = rest.substr(0, p1); string name = rest.substr(p1 + 1, p2 - p1 - 1);
@@ -5203,7 +5217,7 @@ void handle_dl_message(const string& msg) {
         add_download_bubble(fid, name, sender);
         return;
     }
-    if (msg.find("[DL_CHUNK]") == 0) {
+    if (msg.find(LC_TAG_DL_CHUNK) == 0) {
         size_t nl = msg.find("\n"); if (nl == string::npos) return;
         string header = msg.substr(0, nl); string data = msg.substr(nl + 1);
         size_t p1 = header.find("|", 10), p2 = header.find("|", p1 + 1);
@@ -5227,7 +5241,7 @@ void handle_dl_message(const string& msg) {
         }
         return;
     }
-    if (msg.find("[DL_END]") == 0) {
+    if (msg.find(LC_TAG_DL_END) == 0) {
         string rest = msg.substr(8); size_t p = rest.find("|"); string fid = (p == string::npos) ? rest : rest.substr(0, p);
         string name, save_path, part_path; long long total = 0; bool ok = false;
         { lock_guard<mutex> lk(g_dl_mutex); auto it = g_downloads.find(fid);
@@ -5256,13 +5270,13 @@ void handle_dl_message(const string& msg) {
         }
         return;
     }
-    if (msg.find("[DL_NACK]") == 0) {
+    if (msg.find(LC_TAG_DL_NACK) == 0) {
         string rest = msg.substr(9); size_t p = rest.find("|"); string fid = (p == string::npos) ? rest : rest.substr(0, p); string reason = (p == string::npos) ? "" : rest.substr(p + 1);
         string name; { lock_guard<mutex> lk(g_dl_mutex); auto it = g_downloads.find(fid); if (it != g_downloads.end()) { name = it->second.filename; g_downloads.erase(it); } }
         add_group_message("系统", "[系统] 接收失败" + (name.empty() ? "" : (": " + name)) + "，可请管理员重发" + (reason.empty() ? "" : ("（" + reason + "）")), false, true, false, RGB(200, 80, 80));
         return;
     }
-    if (msg.find("[DL_ACK]") == 0 || msg.find("[DL_QUERY]") == 0) return;
+    if (msg.find(LC_TAG_DL_ACK) == 0 || msg.find(LC_TAG_DL_QUERY) == 0) return;
 }
 static void download_cleanup_thread() {
     while (running) {
@@ -5283,7 +5297,7 @@ void download_resume_all() {
     { lock_guard<mutex> lk(g_dl_mutex);
       for (auto& kv : g_downloads) { DownloadSession& ds = kv.second; if (!ds.done && ds.received < ds.total) todo.push_back(make_pair(ds.file_id, ds.received)); }
     }
-    for (size_t i = 0; i < todo.size(); i++) if (connected && sock != INVALID_SOCKET) send_msg("[DL_QUERY]" + todo[i].first + "|" + to_string(todo[i].second));
+    for (size_t i = 0; i < todo.size(); i++) if (connected && sock != INVALID_SOCKET) send_msg(LC_TAG_DL_QUERY + todo[i].first + "|" + to_string(todo[i].second));
 }
 void send_file_by_path(const string& p) {
     if (!connected) return; ifstream check_file(p, ios::binary | ios::ate);
@@ -5297,8 +5311,8 @@ void send_file_by_path(const string& p) {
     string nm = p; size_t ps = nm.find_last_of("\\/"); if (ps != string::npos) nm = nm.substr(ps + 1);
     if (file_size < CHUNK_SIZE) {
         ifstream sf(p, ios::binary); string d((istreambuf_iterator<char>(sf)), istreambuf_iterator<char>()); sf.close();
-        string pre = "[FILE]"; string l = nm; for (char& ch : l) ch = tolower(ch);
-        if (l.find(".jpg") != string::npos || l.find(".png") != string::npos || l.find(".gif") != string::npos || l.find(".bmp") != string::npos) pre = "[IMAGE]";
+        string pre = LC_TAG_FILE; string l = nm; for (char& ch : l) ch = tolower(ch);
+        if (l.find(".jpg") != string::npos || l.find(".png") != string::npos || l.find(".gif") != string::npos || l.find(".bmp") != string::npos) pre = LC_TAG_IMAGE;
         send_msg(pre + nm + "|" + to_string(d.length()) + "\n" + d);
         register_media_path(nm, p);
         int smk = media_kind(nm);
@@ -5318,7 +5332,7 @@ void send_file_by_path(const string& p) {
         long long offset = 0;
         {
             { lock_guard<mutex> lk(g_up_mutex); g_up_ack.erase(file_id); g_up_nack.erase(file_id); }
-            send_msg("[UPLOAD_QUERY]" + file_id);
+            send_msg(LC_TAG_UPLOAD_QUERY + file_id);
             unique_lock<mutex> lk(g_up_mutex);
             g_up_cv.wait_for(lk, chrono::seconds(2), [&]() { return g_up_ack.count(file_id) > 0 || g_up_nack.count(file_id) > 0; });
             if (g_up_ack.count(file_id) > 0) offset = g_up_ack[file_id];
@@ -5328,7 +5342,7 @@ void send_file_by_path(const string& p) {
             add_group_message("系统", "[系统] 检测到未完成的上传，从 " + to_string(offset / 1024) + " KB 处续传: " + nm, false, true, false, RGB(80, 160, 220));
         } else {
             offset = 0;
-            send_msg("[UPLOAD_START]" + file_id + "|" + nm + "|" + to_string(file_size));
+            send_msg(LC_TAG_UPLOAD_START + file_id + "|" + nm + "|" + to_string(file_size));
         }
         int start_chunk = (int)(offset / CHUNK_SIZE);
         int last_pct = -1;
@@ -5341,7 +5355,7 @@ void send_file_by_path(const string& p) {
             streamsize got = uf.gcount();
             if (got <= 0) break;
             string chunk(buf, (size_t)got);
-            send_msg("[UPLOAD_CHUNK]" + file_id + "|" + to_string(i) + "|" + to_string((long long)got) + "\n" + chunk);
+            send_msg(LC_TAG_UPLOAD_CHUNK + file_id + "|" + to_string(i) + "|" + to_string((long long)got) + "\n" + chunk);
             long long sent = min<long long>((long long)(i + 1) * CHUNK_SIZE, file_size);
             int pct = (int)(sent * 100 / (file_size > 0 ? file_size : 1));
             if (pct != last_pct && (pct - last_pct >= 2 || i == total_chunks - 1)) {
@@ -5354,7 +5368,7 @@ void send_file_by_path(const string& p) {
             Sleep(5);
         }
         uf.close();
-        send_msg("[UPLOAD_END]" + file_id);
+        send_msg(LC_TAG_UPLOAD_END + file_id);
         UploadProgressMsg* done = new UploadProgressMsg();
         done->file_id = file_id; done->name = nm; done->pct = 100; done->done = true; done->size = file_size;
         if (g_hwnd) PostMessageA(g_hwnd, WM_UPLOAD_PROGRESS, 0, (LPARAM)done);
@@ -6795,7 +6809,7 @@ static void watch_player_tick() {
             g_wt_last_hb = now;
             g_watch.pos_ms = pos; g_watch.playing = playing; g_watch.rate = rate; g_watch.volume = (float)vol / 100.0f;
             g_watch.seq++;
-            string st = "[WATCH_STATE]" + g_watch.room + "|" + g_watch.host + "|" + (playing ? "1" : "0") + "|"
+            string st = LC_TAG_WATCH_STATE + g_watch.room + "|" + g_watch.host + "|" + (playing ? "1" : "0") + "|"
                       + to_string(pos) + "|" + to_string(rate) + "|" + to_string((float)vol / 100.0f) + "|"
                       + to_string(g_watch.seq) + "|" + to_string((long long)time(0));
             send_msg(st);
@@ -6822,8 +6836,8 @@ static void watch_player_tick() {
 // 播放器关闭：房主发 END，加入者发 LEAVE
 static void watch_on_player_closed() {
     if (!g_watch.active) return;
-    if (g_watch.is_host) send_msg("[WATCH_END]" + g_watch.room + "|" + g_watch.host + "|host_close");
-    else if (g_watch.joined) send_msg("[WATCH_LEAVE]" + g_watch.room + "|" + my_nickname);
+    if (g_watch.is_host) send_msg(LC_TAG_WATCH_END + g_watch.room + "|" + g_watch.host + "|host_close");
+    else if (g_watch.joined) send_msg(LC_TAG_WATCH_LEAVE + g_watch.room + "|" + my_nickname);
     g_watch.active = false; g_watch.joined = false; g_watch.is_host = false;
     g_watch_join_opening = false; g_wt_have = false; g_wt_seek_confirm = 0; g_wt_last_hb = 0;
 }
@@ -7561,7 +7575,7 @@ void voice_stop_rec(bool send_it) {
     string fn = "voice_" + to_string((long long)time(0)) + "_" + to_string(rand() % 1000) + ".wav";
     ofstream vf(save_folder + fn, ios::binary);
     if (vf) { vf.write(wav.c_str(), wav.length()); vf.close(); register_media_path(fn, save_folder + fn); }
-    string head = "[VOICE]" + to_string(secs) + "|" + to_string((long long)wav.size()) + "\n";
+    string head = LC_TAG_VOICE + to_string(secs) + "|" + to_string((long long)wav.size()) + "\n";
     send_msg(head + wav);
     string tmp = "_p" + to_string(++g_self_seq);
     add_group_message(my_nickname, "[语音] " + fmt_secs(secs), true, false, true, RGB(80, 160, 220), tmp, "", "", fn);
@@ -8032,7 +8046,7 @@ void send_ai_message() {
     if (!connected) { add_ai_message("系统", "未连接服务器"); return; }
     if (g_ai_waiting) return;
     char buf[4096]; GetWindowTextA(g_ai_input, buf, 4096); string ms(buf); if (ms.empty()) return;
-    add_ai_message("我", ms); send_msg("[AI_REQ]" + ms); SetWindowTextA(g_ai_input, ""); g_ai_waiting = true; set_ai_status("AI 正在思考..."); update_ai_send_stop_ui();
+    add_ai_message("我", ms); send_msg(LC_TAG_AI_REQ + ms); SetWindowTextA(g_ai_input, ""); g_ai_waiting = true; set_ai_status("AI 正在思考..."); update_ai_send_stop_ui();
 }
 void layout_ai_dialog(int w, int h) {
     if (w < SC(620)) w = SC(620); if (h < SC(560)) h = SC(560);
@@ -8151,8 +8165,8 @@ LRESULT CALLBACK AIDialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_COMMAND: {
             int id = LOWORD(wp);
             if (id == 3001) send_ai_message();
-            else if (id == 3005) { send_msg("[AI_STOP]"); g_ai_waiting = false; set_ai_status("已停止生成"); update_ai_send_stop_ui(); }
-            else if (id == 3002) { g_ai_messages.clear(); recalc_ai_layout(); update_ai_scrollbar(); InvalidateRect(g_ai_canvas, NULL, TRUE); send_msg("[AI_CLEAR]"); add_ai_message("系统", "对话已清空"); }
+            else if (id == 3005) { send_msg(LC_TAG_AI_STOP); g_ai_waiting = false; set_ai_status("已停止生成"); update_ai_send_stop_ui(); }
+            else if (id == 3002) { g_ai_messages.clear(); recalc_ai_layout(); update_ai_scrollbar(); InvalidateRect(g_ai_canvas, NULL, TRUE); send_msg(LC_TAG_AI_CLEAR); add_ai_message("系统", "对话已清空"); }
             else if (id == 3003) { if (g_ai_font_size < 32) { g_ai_font_size += 2; for (auto& m : g_ai_messages) m.height_cached = false; recalc_ai_layout(); update_ai_scrollbar(); InvalidateRect(g_ai_canvas, NULL, TRUE); } }
             else if (id == 3004) { if (g_ai_font_size > 8) { g_ai_font_size -= 2; for (auto& m : g_ai_messages) m.height_cached = false; recalc_ai_layout(); update_ai_scrollbar(); InvalidateRect(g_ai_canvas, NULL, TRUE); } }
             else if (id == 3006) { DestroyWindow(hwnd); }
@@ -8259,15 +8273,15 @@ void start_reconnect() {
             nb = 0; ioctlsocket(s2, FIONBIO, &nb); { int sndt = 3000; setsockopt(s2, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sndt, sizeof(sndt)); }
             sock = s2;
             string welcome = recv_msg_s(s2);
-            if (welcome != "[WELCOME]") { closesocket(s2); sock = INVALID_SOCKET; continue; }
+            if (welcome != LC_TAG_WELCOME) { closesocket(s2); sock = INVALID_SOCKET; continue; }
             send_msg("0|" + nick + "|" + pwd);
             string ar = recv_msg_s(s2);
-            if (ar.find("[AUTH_OK]") == 0) {
+            if (ar.find(LC_TAG_AUTH_OK) == 0) {
                 if (ar.length() > 10) my_nickname = ar.substr(10);
                 connected = true; running = true; g_reconnecting = false; g_last_online = true;
-                send_msg("[HELLO]" + string(MY_VERSION));
-                if (g_wake_port > 0) send_msg("[UDP]" + to_string(g_wake_port));
-                if (!want_room.empty() && want_room != "大厅") { current_room = want_room; send_msg("[JOINROOM]" + current_room); }
+                send_msg(LC_TAG_HELLO + string(MY_VERSION));
+                if (g_wake_port > 0) send_msg(LC_TAG_UDP + to_string(g_wake_port));
+                if (!want_room.empty() && want_room != "大厅") { current_room = want_room; send_msg(LC_TAG_JOINROOM + current_room); }
                 PostMessageA(g_hwnd, WM_USER + 105, 0, 0);
                 return;
             }
@@ -8319,7 +8333,7 @@ static bool srv_call(const string& req, string& resp, string& err) {
     u_long mode = 0; ioctlsocket(ts, FIONBIO, &mode);
     DWORD rto = 3000; setsockopt(ts, SOL_SOCKET, SO_RCVTIMEO, (char*)&rto, sizeof(rto));
     string w = srv_recv_line(ts);
-    if (w != "[WELCOME]") { closesocket(ts); err = "服务器应答异常"; return false; }
+    if (w != LC_TAG_WELCOME) { closesocket(ts); err = "服务器应答异常"; return false; }
     string out = req + "\n";
     send(ts, out.c_str(), (int)out.size(), 0);
     resp = srv_recv_line(ts);
@@ -8354,17 +8368,17 @@ static void settings_unpack(const string& s) {
 static bool sync_push(string& msg) {
     if (g_sync_nick.empty() || g_sync_pwd.empty()) { msg = "先登录账号再同步设置"; return false; }
     string resp, err;
-    if (!srv_call("[SET_PUT]" + g_sync_nick + "|" + g_sync_pwd + "|" + settings_pack(), resp, err)) { msg = err; return false; }
-    if (resp.find("[SET_OK]") == 0) { msg = "已上传到账号 " + g_sync_nick; return true; }
-    msg = resp.find("[SET_FAIL]") == 0 ? ("上传失败：" + resp.substr(10)) : "上传失败";
+    if (!srv_call(LC_TAG_SET_PUT + g_sync_nick + "|" + g_sync_pwd + "|" + settings_pack(), resp, err)) { msg = err; return false; }
+    if (resp.find(LC_TAG_SET_OK) == 0) { msg = "已上传到账号 " + g_sync_nick; return true; }
+    msg = resp.find(LC_TAG_SET_FAIL) == 0 ? ("上传失败：" + resp.substr(10)) : "上传失败";
     return false;
 }
 static bool sync_pull(string& msg) {
     if (g_sync_nick.empty() || g_sync_pwd.empty()) { msg = "先登录账号再同步设置"; return false; }
     string resp, err;
-    if (!srv_call("[SET_GET]" + g_sync_nick + "|" + g_sync_pwd, resp, err)) { msg = err; return false; }
-    if (resp.find("[SET_DATA]") == 0) { settings_unpack(resp.substr(10)); msg = "已从账号 " + g_sync_nick + " 恢复设置"; return true; }
-    msg = resp.find("[SET_FAIL]") == 0 ? ("读取失败：" + resp.substr(10)) : "读取失败";
+    if (!srv_call(LC_TAG_SET_GET + g_sync_nick + "|" + g_sync_pwd, resp, err)) { msg = err; return false; }
+    if (resp.find(LC_TAG_SET_DATA) == 0) { settings_unpack(resp.substr(10)); msg = "已从账号 " + g_sync_nick + " 恢复设置"; return true; }
+    msg = resp.find(LC_TAG_SET_FAIL) == 0 ? ("读取失败：" + resp.substr(10)) : "读取失败";
     return false;
 }
 #define SET_W 420
@@ -8383,14 +8397,14 @@ static void sync_start_async(bool push) {
         int code = 111;
         string payload, resp, err;
         if (push) {
-            if (srv_call("[SET_PUT]" + nick + "|" + pwd + "|" + settings_pack(), resp, err)) {
-                if (resp.find("[SET_OK]") == 0) { code = 100; payload = "已上传到账号 " + nick; }
-                else payload = resp.find("[SET_FAIL]") == 0 ? ("上传失败：" + resp.substr(10)) : "上传失败";
+            if (srv_call(LC_TAG_SET_PUT + nick + "|" + pwd + "|" + settings_pack(), resp, err)) {
+                if (resp.find(LC_TAG_SET_OK) == 0) { code = 100; payload = "已上传到账号 " + nick; }
+                else payload = resp.find(LC_TAG_SET_FAIL) == 0 ? ("上传失败：" + resp.substr(10)) : "上传失败";
             } else payload = err;
         } else {
-            if (srv_call("[SET_GET]" + nick + "|" + pwd, resp, err)) {
-                if (resp.find("[SET_DATA]") == 0) { code = 110; payload = resp.substr(10); }
-                else payload = resp.find("[SET_FAIL]") == 0 ? ("读取失败：" + resp.substr(10)) : "读取失败";
+            if (srv_call(LC_TAG_SET_GET + nick + "|" + pwd, resp, err)) {
+                if (resp.find(LC_TAG_SET_DATA) == 0) { code = 110; payload = resp.substr(10); }
+                else payload = resp.find(LC_TAG_SET_FAIL) == 0 ? ("读取失败：" + resp.substr(10)) : "读取失败";
             } else payload = err;
         }
         char* pc = new char[payload.size() + 1];
@@ -8893,7 +8907,7 @@ static void room_pick(int idx) {
         return;
     }
     current_room = new_room;
-    send_msg("[JOINROOM]" + current_room);
+    send_msg(LC_TAG_JOINROOM + current_room);
     g_hist_last_id.clear(); g_hist_busy = false;
     inline_voice_stop();
     g_group_messages.clear(); recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE);
@@ -9359,11 +9373,11 @@ static void rt_draw_item_icon(HDC dc, int id, RECT r, int count, bool enabled, H
 }
 
 static void rt_leave(HWND hwnd) {
-    game_send("[GAME_QUIT]");
+    game_send(LC_TAG_GAME_QUIT);
     game_reset_room_state();
     g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f;
     if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
-    game_send("[GAME_HALL]");
+    game_send(LC_TAG_GAME_HALL);
     SetTimer(hwnd, 1, 16, NULL);
 }
 
@@ -9461,7 +9475,7 @@ static void rt_click(HWND hwnd, POINT pt) {
             if (PtInRect(&g_rt_item_btn[i], pt)) {
                 int id = g_rt_item_btn_id[i];
                 if (g_rt_turn == g_rt_my_idx && g_rt_signed && g_rt_action_started) {
-                    if (id >= 1 && id <= 9) game_send("[RT_ITEM]" + to_string(id));
+                    if (id >= 1 && id <= 9) game_send(LC_TAG_RT_ITEM + to_string(id));
                 } else {
                     if (!g_rt_action_started) g_rt_local_msg = "生死状尚未全部签署，签完后才能使用道具";
                     else g_rt_local_msg = g_rt_signed ? "还没轮到你行动，暂时不能使用道具" : "请先签下生死状，再使用道具";
@@ -9475,7 +9489,7 @@ static void rt_click(HWND hwnd, POINT pt) {
         if (!PtInRect(&g_rt_btn[i], pt)) continue;
         string act = g_rt_btn_act[i];
         if (act == "quit") { rt_leave(hwnd); return; }
-        if (act == "invite") { game_send("[GAME_WHO]"); return; }
+        if (act == "invite") { game_send(LC_TAG_GAME_WHO); return; }
         if (act == "sign_ui") { g_sign_after_start = false; rt_open_sign(); return; }
         if (act == "sign_view_self") { rt_open_sign_view(my_nickname); return; }
         if (act == "rt_help") { rt_open_help(); return; }
@@ -9586,7 +9600,7 @@ static LRESULT CALLBACK SignProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (g_rt_signs[k].first == my_nickname) { g_rt_signs[k].second = sdata; found_self = true; break; }
                 if (!found_self) g_rt_signs.push_back({ my_nickname, sdata });
             }
-            game_send("[RT_SIGN]" + sdata);
+            game_send(LC_TAG_RT_SIGN + sdata);
             DestroyWindow(h);
             if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
             return 0;
@@ -9983,7 +9997,7 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
             }
         }
         if (is_owner) {
-            addBtn("开始游戏", true, "[GAME_START]");
+            addBtn("开始游戏", true, LC_TAG_GAME_START);
             if ((int)g_game_rows.size() < 2) {
                 addBtn("加简单人机", false, "[GAME_ADD_AI]easy");
                 addBtn("加困难人机", false, "[GAME_ADD_AI]hard");
@@ -10006,7 +10020,7 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
         gg_txt(dc, "本局结束", et, C_RED, ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         RECT ew = { endp.left + SC(20), endp.top + SC(82), endp.right - SC(20), endp.top + SC(122) };
         gg_txt(dc, "幸存者：" + win, ew, C_GOLD, hf, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        if (is_owner) addBtn("再来一局", true, "[GAME_START]");
+        if (is_owner) addBtn("再来一局", true, LC_TAG_GAME_START);
         addBtn("道具帮助", false, "rt_help", 96);
         addBtn("离开房间", false, "quit", 96);
         rt_paint_who_panel(dc, W, H, t, ht, hs);
@@ -10552,7 +10566,7 @@ static LRESULT CALLBACK GameEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_game_phase != 1) {
             // 等待开局：底部输入昵称回车 = 邀请进房（与「邀请」按钮一致）
             if (g_game_phase == 0 && !txt.empty()) {
-                game_send("[GAME_INVITE]" + txt);
+                game_send(LC_TAG_GAME_INVITE + txt);
                 SetWindowTextA(h, "");
                 return 0;
             }
@@ -10570,7 +10584,7 @@ static LRESULT CALLBACK GameEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             SetWindowTextA(h, "");
             return 0;
         }
-        game_send("[GAME_SAY]" + txt);
+        game_send(LC_TAG_GAME_SAY + txt);
         SetWindowTextA(h, "");
         return 0;
     }
@@ -10588,7 +10602,7 @@ static LRESULT CALLBACK GameInviteEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         string who = buf;
         while (!who.empty() && (who.back() == ' ' || who.back() == '\r' || who.back() == '\n')) who.pop_back();
         if (!who.empty()) {
-            game_send("[GAME_INVITE]" + who);
+            game_send(LC_TAG_GAME_INVITE + who);
             SetWindowTextA(h, "");
             g_game_who_on = 0;
             g_game_invite_hover = 0;
@@ -10637,11 +10651,11 @@ void game_join_room(int id) {
     if (id <= 0) return;
     if (!connected) { notice(g_hwnd, "游戏空间", "还没连上服务器，先连接再进游戏空间。", NOTICE_INFO); return; }
     if (g_game_room_id > 0 && g_game_room_id != id) {
-        game_send("[GAME_QUIT]");
+        game_send(LC_TAG_GAME_QUIT);
         game_reset_room_state();
     }
     g_game_logs.clear();
-    game_send("[GAME_JOIN]" + to_string(id));
+    game_send(LC_TAG_GAME_JOIN + to_string(id));
     if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
 }
 
@@ -10650,7 +10664,7 @@ void game_close() {
     // 关窗 = 退房。以前只 DestroyWindow 不通知服务端，服务端一直以为人还在房里，
     // 大厅就会挂着一个「房主 1/8 等待中」的空房子，别人也进不去。
     if (g_game_room_id > 0 || g_game_view == 1 || g_game_type == 4) {
-        game_send("[GAME_QUIT]");
+        game_send(LC_TAG_GAME_QUIT);
         game_reset_room_state();
     }
     g_game_view = 0;
@@ -10832,7 +10846,7 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (g_gg_card[i].right > 0 && PtInRect(&g_gg_card[i], pt)) {
                     if (g_game_room_id != 0) break;
                     int cap = (i == 3) ? 2 : 8;
-                    game_send("[GAME_NEW]" + to_string(i + 1) + "|" + to_string(cap));
+                    game_send(LC_TAG_GAME_NEW + to_string(i + 1) + "|" + to_string(cap));
                     g_game_logs.clear();
                     return 0;
                 }
@@ -10862,7 +10876,7 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     string who = buf;
                     while (!who.empty() && (who.back() == ' ' || who.back() == '\r' || who.back() == '\n')) who.pop_back();
                     if (!who.empty()) {
-                        game_send("[GAME_INVITE]" + who);
+                        game_send(LC_TAG_GAME_INVITE + who);
                         if (g_game_invite_edit) SetWindowTextA(g_game_invite_edit, "");
                         g_game_who_on = 0; g_game_invite_hover = 0;
                         if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
@@ -10877,7 +10891,7 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 for (int i = 0; i < (int)g_game_who.size() && i < 8; i++) {
                     RECT rr = { pr.left + SC(10), ry2, pr.right - SC(10), ry2 + SC(30) };
                     if (PtInRect(&rr, pt)) {
-                        game_send("[GAME_INVITE]" + g_game_who[i]);
+                        game_send(LC_TAG_GAME_INVITE + g_game_who[i]);
                         g_game_who_on = 0; g_game_invite_hover = 0;
                         if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
                         InvalidateRect(hwnd, NULL, FALSE);
@@ -10909,33 +10923,33 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         for (int k = 0; k < 7; k++) g_game_wolf_cfg[k] = cfg[k];
                         char buf[80];
                         sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d", cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[6]);
-                        game_send(string("[GAME_START]") + buf);
+                        game_send(string(LC_TAG_GAME_START) + buf);
                     }
                 } else if (g_game_type == 1 && g_game_owner == my_nickname && g_game_phase == 3) {
                     char buf[80];
                     sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d", g_game_wolf_cfg[0], g_game_wolf_cfg[1], g_game_wolf_cfg[2],
                               g_game_wolf_cfg[3], g_game_wolf_cfg[4], g_game_wolf_cfg[5], g_game_wolf_cfg[6]);
-                    game_send(string("[GAME_START]") + buf);
+                    game_send(string(LC_TAG_GAME_START) + buf);
                 } else if (!(g_game_phase == 3 && g_game_owner != my_nickname)) {
-                    game_send("[GAME_START]");
+                    game_send(LC_TAG_GAME_START);
                 }
             }
-            else if (i == 1) game_send("[GAME_ADD_AI]");
+            else if (i == 1) game_send(LC_TAG_GAME_ADD_AI);
             else if (i == 2) {
                 char buf[256] = { 0 };
                 if (g_game_edit) GetWindowTextA(g_game_edit, buf, 200);
                 string who = buf;
                 while (!who.empty() && (who.back() == ' ' || who.back() == '\r' || who.back() == '\n')) who.pop_back();
                 // 输入框里写了昵称就直接邀请；没写就弹出服务器上可邀请的人
-                if (!who.empty()) { game_send("[GAME_INVITE]" + who); if (g_game_edit) SetWindowTextA(g_game_edit, ""); }
-                else game_send("[GAME_WHO]");
+                if (!who.empty()) { game_send(LC_TAG_GAME_INVITE + who); if (g_game_edit) SetWindowTextA(g_game_edit, ""); }
+                else game_send(LC_TAG_GAME_WHO);
             }
             else if (i == 3) {
-            game_send("[GAME_QUIT]");
+            game_send(LC_TAG_GAME_QUIT);
             game_reset_room_state();
             g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f;
             if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
-            game_send("[GAME_HALL]");
+            game_send(LC_TAG_GAME_HALL);
             SetTimer(hwnd, 1, 16, NULL);
         }
             return 0;
@@ -10948,11 +10962,11 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     if (!g_game_shot_for.empty() && g_game_shot_for == my_nickname) {
                         // 开枪阶段：点存活玩家开枪，点自己（已出局）=放弃
                         if (g_game_rows[i].alive || g_game_rows[i].nick == my_nickname)
-                            game_send("[GAME_SHOT]" + g_game_rows[i].nick);
+                            game_send(LC_TAG_GAME_SHOT + g_game_rows[i].nick);
                     } else if (g_game_phase == 2) {
-                        if (g_game_rows[i].alive && g_game_rows[i].nick != my_nickname) game_send("[GAME_VOTE]" + g_game_rows[i].nick);
+                        if (g_game_rows[i].alive && g_game_rows[i].nick != my_nickname) game_send(LC_TAG_GAME_VOTE + g_game_rows[i].nick);
                     } else {
-                        game_send("[GAME_ACT]" + g_game_rows[i].nick);
+                        game_send(LC_TAG_GAME_ACT + g_game_rows[i].nick);
                     }
                     return 0;
                 }
@@ -11014,13 +11028,13 @@ void game_open() {
     g_game_open_p = 0.0f; g_game_room_p = 1.0f;
     SetTimer(g_game_wnd, 1, 16, NULL);
     if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
-    game_send("[GAME_HALL]");
+    game_send(LC_TAG_GAME_HALL);
     g_game_logs.clear();
 }
 
 void game_on_server_msg(const string& msg) {
-    if (msg.find("[RT_STATE]") == 0) {
-        vector<string> lines = gg_lines(msg.substr(10));   // "[RT_STATE]" 前缀长 10
+    if (msg.find(LC_TAG_RT_STATE) == 0) {
+        vector<string> lines = gg_lines(msg.substr(10));   // LC_TAG_RT_STATE 前缀长 10
         if (!lines.empty()) {
             vector<string> h = gg_split(lines[0], '|');
             if (h.size() >= 7) {
@@ -11067,8 +11081,8 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (msg.find("[RT_SIGN_IMG]") == 0) {
-        vector<string> f = gg_split(msg.substr(13), '|');   // "[RT_SIGN_IMG]" 前缀长 13
+    if (msg.find(LC_TAG_RT_SIGN_IMG) == 0) {
+        vector<string> f = gg_split(msg.substr(13), '|');   // LC_TAG_RT_SIGN_IMG 前缀长 13
         if (f.size() >= 3) {
             string sn = f[1], sd = f[2];
             bool found_sd = false;
@@ -11079,8 +11093,8 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (msg.find("[RT_SIGN_STATE]") == 0) {
-        vector<string> f = gg_split(msg.substr(15), '|');   // "[RT_SIGN_STATE]" 前缀长 15
+    if (msg.find(LC_TAG_RT_SIGN_STATE) == 0) {
+        vector<string> f = gg_split(msg.substr(15), '|');   // LC_TAG_RT_SIGN_STATE 前缀长 15
         if (f.size() >= 3) {
             string sn = f[1]; bool on = (f[2] == "1");
             for (size_t i = 0; i < g_rt_players.size(); i++) if (g_rt_players[i].nick == sn) g_rt_players[i].signed_ = on;
@@ -11089,8 +11103,8 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (msg.find("[RT_ITEMS]") == 0) {
-        vector<string> f = gg_split(msg.substr(10), '|');   // "[RT_ITEMS]" 长 10
+    if (msg.find(LC_TAG_RT_ITEMS) == 0) {
+        vector<string> f = gg_split(msg.substr(10), '|');   // LC_TAG_RT_ITEMS 长 10
         if (f.size() >= 3) {
             g_rt_my_items.clear();
             vector<string> ids = gg_split(f[2], ',');
@@ -11099,9 +11113,9 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (msg.find("[RT_REVEAL]") == 0) {
+    if (msg.find(LC_TAG_RT_REVEAL) == 0) {
         g_rt_revealed.clear();
-        string body = msg.substr(11);   // "[RT_REVEAL]" 长 11
+        string body = msg.substr(11);   // LC_TAG_RT_REVEAL 长 11
         if (!body.empty()) {
             vector<string> items = gg_split(body, ',');
             for (size_t i = 0; i < items.size(); i++) {
@@ -11112,18 +11126,18 @@ void game_on_server_msg(const string& msg) {
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
         return;
     }
-    if (msg.find("[RT_PRIV]") == 0) {
-        g_game_logs.push_back(msg.substr(9));   // "[RT_PRIV]" 长 9
+    if (msg.find(LC_TAG_RT_PRIV) == 0) {
+        g_game_logs.push_back(msg.substr(9));   // LC_TAG_RT_PRIV 长 9
         if (g_game_logs.size() > 400) g_game_logs.erase(g_game_logs.begin(), g_game_logs.begin() + 200);
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
         return;
     }
-    if (msg.find("[GAME_HALL]") == 0) {
+    if (msg.find(LC_TAG_GAME_HALL) == 0) {
         g_game_hall = gg_lines(msg.substr(11));
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
         return;
     }
-    if (msg.find("[GAME_ROOM]") == 0) {
+    if (msg.find(LC_TAG_GAME_ROOM) == 0) {
         vector<string> lines = gg_lines(msg.substr(11));
         if (lines.empty()) return;
         vector<string> h = gg_split(lines[0], '|');
@@ -11182,14 +11196,14 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (msg.find("[GAME_LOG]") == 0) {
+    if (msg.find(LC_TAG_GAME_LOG) == 0) {
         g_game_logs.push_back(msg.substr(10));
         if (g_game_logs.size() > 400) g_game_logs.erase(g_game_logs.begin(), g_game_logs.begin() + 200);
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
         return;
     }
-    if (msg.find("[GAME_WORD]") == 0) { g_game_myword = msg.substr(11); if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE); return; }
-    if (msg.find("[GAME_PRIV]") == 0) {
+    if (msg.find(LC_TAG_GAME_WORD) == 0) { g_game_myword = msg.substr(11); if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE); return; }
+    if (msg.find(LC_TAG_GAME_PRIV) == 0) {
         // 身份牌：标题|正文，正文可以多行。标题同步成顶部那行身份，正文单独弹一次。
         string rest = msg.substr(11);
         size_t bar = rest.find('|');
@@ -11203,7 +11217,7 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (msg.find("[GAME_WHO]") == 0) {
+    if (msg.find(LC_TAG_GAME_WHO) == 0) {
         g_game_who.clear();
         {
             vector<string> wh = gg_split(msg.substr(10), '|');   // 服务器用 | 分隔在线候选
@@ -11220,7 +11234,7 @@ void game_on_server_msg(const string& msg) {
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
         return;
     }
-    if (msg.find("[GAME_ENTER]") == 0) {
+    if (msg.find(LC_TAG_GAME_ENTER) == 0) {
         g_game_room_id = atoi(msg.substr(12).c_str());
         g_game_logs.clear();
         g_game_myrole.clear();
@@ -11235,7 +11249,7 @@ void game_on_server_msg(const string& msg) {
         }
         return;
     }
-    if (msg.find("[GAME_EXIT]") == 0) {
+    if (msg.find(LC_TAG_GAME_EXIT) == 0) {
         g_game_room_id = 0; g_game_rows.clear(); g_game_started = false; g_game_phase = 0;
         g_game_myword.clear(); g_game_myrole.clear(); g_game_shot_for.clear(); g_game_who_on = 0; g_game_who.clear();
         g_rt_players.clear(); g_rt_phase = 0; g_rt_turn = -1; g_rt_round = 0; g_rt_my_idx = -1;
@@ -11245,16 +11259,16 @@ void game_on_server_msg(const string& msg) {
             g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f; SetTimer(g_game_wnd, 1, 16, NULL);
             if (g_game_edit) ShowWindow(g_game_edit, SW_HIDE);
             InvalidateRect(g_game_wnd, NULL, FALSE);
-            game_send("[GAME_HALL]");
+            game_send(LC_TAG_GAME_HALL);
         }
         return;
     }
-    if (msg.find("[GAME_ERR]") == 0) {
+    if (msg.find(LC_TAG_GAME_ERR) == 0) {
         g_game_logs.push_back("[!] " + msg.substr(10));
         if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
         return;
     }
-    if (msg.find("[GAME_INV]") == 0) {
+    if (msg.find(LC_TAG_GAME_INV) == 0) {
         vector<string> f = gg_split(msg.substr(10), '|');
         if (f.size() >= 3) {
             g_gg_inv_from = f[0];
@@ -11499,7 +11513,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             DragFinish(hDrop); break;
         }
-        case WM_ACTIVATE: { if (LOWORD(wp) == WA_INACTIVE) { if (g_emoji_show) emoji_panel_hide(); if (g_at_show) at_panel_hide(); } else { stop_tray_blink(); if (g_unread > 0) { g_unread = 0; InvalidateRect(hwnd, NULL, TRUE); } if (connected) send_msg("[READ]"); } break; }
+        case WM_ACTIVATE: { if (LOWORD(wp) == WA_INACTIVE) { if (g_emoji_show) emoji_panel_hide(); if (g_at_show) at_panel_hide(); } else { stop_tray_blink(); if (g_unread > 0) { g_unread = 0; InvalidateRect(hwnd, NULL, TRUE); } if (connected) send_msg(LC_TAG_READ); } break; }
         case WM_CLIPBOARD_IMAGE: { check_clipboard_image(); break; }
         case WM_UPDATE_FOUND: {
             UpdateInfo* info = (UpdateInfo*)lp;
@@ -11600,8 +11614,8 @@ case WM_DOWNLOAD_PROGRESS: {
             connected = true; g_account_bound = false; g_last_online = true;
             SetWindowTextA(g_status_label, ("  已连接 - " + my_nickname).c_str());
             EnableWindow(g_conn_btn, FALSE); EnableWindow(g_nick_edit, FALSE); EnableWindow(g_pwd_edit, FALSE); EnableWindow(g_ip_edit, FALSE);
-            if (g_wake_port > 0) send_msg("[UDP]" + to_string(g_wake_port));
-            if (!g_last_room.empty() && g_last_room != "大厅") { current_room = g_last_room; send_msg("[JOINROOM]" + current_room); }
+            if (g_wake_port > 0) send_msg(LC_TAG_UDP + to_string(g_wake_port));
+            if (!g_last_room.empty() && g_last_room != "大厅") { current_room = g_last_room; send_msg(LC_TAG_JOINROOM + current_room); }
             remember_session();
             thread(recv_thread, sock).detach(); thread(heartbeat_thread, sock).detach();
             PostMessageA(hwnd, WM_USER + 104, 0, 0);
@@ -11623,8 +11637,8 @@ case WM_DOWNLOAD_PROGRESS: {
             EnableWindow(g_conn_btn, FALSE);
             EnableWindow(g_nick_edit, FALSE); EnableWindow(g_pwd_edit, FALSE); EnableWindow(g_ip_edit, FALSE);
             SetWindowTextA(g_status_label, ("  已连接 - " + my_nickname).c_str());
-            if (!g_acct_email.empty()) send_msg("[BIND]" + g_acct_email + "|" + g_acct_pwd);
-            if (GetForegroundWindow() == g_hwnd) { g_unread = 0; InvalidateRect(g_hwnd, NULL, TRUE); send_msg("[READ]"); }
+            if (!g_acct_email.empty()) send_msg(LC_TAG_BIND + g_acct_email + "|" + g_acct_pwd);
+            if (GetForegroundWindow() == g_hwnd) { g_unread = 0; InvalidateRect(g_hwnd, NULL, TRUE); send_msg(LC_TAG_READ); }
             flush_send_outbox();   // v8.9.8 #56: 补发断线期间缓存的聊天消息
             download_resume_all(); // v9.0.2 M3: 重连后对未完成的下行分片发 DL_QUERY 续传
             remember_session();
@@ -11681,7 +11695,7 @@ case WM_DOWNLOAD_PROGRESS: {
                             notice(g_hwnd, "提示", "请输入房间密码：\n(请在聊天输入框输入 /pwd 密码 后发送)", NOTICE_INFO);
                             add_group_message("系统", "[系统] 请输入 /pwd 密码 进入私密房间: " + new_room, false, true, false, RGB(255, 180, 0)); return 0;
                         }
-                        current_room = new_room; send_msg("[JOINROOM]" + current_room); g_hist_last_id.clear(); g_hist_busy = false;
+                        current_room = new_room; send_msg(LC_TAG_JOINROOM + current_room); g_hist_last_id.clear(); g_hist_busy = false;
                         inline_voice_stop();
                         g_group_messages.clear(); recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE);
                         add_group_message("系统", "[系统] 房间: " + current_room, false, true, false, RGB(80, 180, 80));

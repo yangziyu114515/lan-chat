@@ -120,6 +120,7 @@ bool load_winhttp_srv() {
 }
 
 // ============ 配置与全局变量 ============
+#include "protocol.h"
 #define MY_VERSION "9.0.4"
 #define GITEE_OWNER "yangziyu114515"
 #define GITEE_REPO  "lan-chat"
@@ -1813,7 +1814,7 @@ string http_post_stream(const string& host, const string& path, const string& bo
                     if (!line.empty() && line.back() == '\r') line.pop_back();
                     if (line.find("data: ") == 0) {
                         string data = line.substr(6);
-                        if (data == "[DONE]") break;
+                        if (data == LC_TAG_DONE) break;
                         
                         bool stop = false;
                         { lock_guard<mutex> lock(g_ai_stop_mutex); if (g_ai_stop[nick]) stop = true; }
@@ -2088,7 +2089,7 @@ string build_tools_json() {
 }
 
 string execute_tool(const string& name, const string& args_json, SOCKET requester, const string& requester_nick) {
-    send_msg(requester, "[AI_TOOL_START]" + name + "|" + utf8_to_gbk(args_json));
+    send_msg(requester, LC_TAG_AI_TOOL_START + name + "|" + utf8_to_gbk(args_json));
     string result = "";
     if (name == "get_current_time") result = tool_get_time();
     else if (name == "get_online_users") result = tool_get_online_users();
@@ -2096,7 +2097,7 @@ string execute_tool(const string& name, const string& args_json, SOCKET requeste
     else if (name == "calculate") result = tool_calculate(json_get_string(args_json, "expression"));
     else if (name == "web_search") result = tool_web_search(json_get_string(args_json, "query"));
     else result = "Unknown tool";
-    send_msg(requester, "[AI_TOOL_END]" + name + "|完成 · 返回 " + to_string(result.length()) + " 字节");
+    send_msg(requester, LC_TAG_AI_TOOL_END + name + "|完成 · 返回 " + to_string(result.length()) + " 字节");
     return result;
 }
 
@@ -2171,13 +2172,13 @@ string ask_ai_with_context(const string& question, const string& nick, SOCKET re
     body += "\"messages\":" + messages + ",";
     body += "\"max_tokens\":800,\"temperature\":0.7,\"stream\":true}";
     
-    send_msg(requester, "[AI_STREAM_START]");
+    send_msg(requester, LC_TAG_AI_STREAM_START);
     string full = http_post_stream("api.deepseek.com", "/chat/completions", body, "application/json", "Bearer " + g_ai_api_key, nick,
         [&](const string& utf8_chunk) {
             string chunk_gbk = utf8_to_gbk(utf8_chunk);
-            send_msg(requester, "[AI_STREAM_CHUNK]" + chunk_gbk);
+            send_msg(requester, LC_TAG_AI_STREAM_CHUNK + chunk_gbk);
         });
-    send_msg(requester, "[AI_STREAM_END]");
+    send_msg(requester, LC_TAG_AI_STREAM_END);
     
     {
         lock_guard<mutex> lock(g_ai_ctx_mutex);
@@ -2342,7 +2343,7 @@ static void game_to_room(GRoom& r, const string& msg) {
     for (size_t i = 0; i < tg.size(); i++) send_msg(tg[i], msg);
 }
 
-static void game_log(GRoom& r, const string& text) { game_to_room(r, "[GAME_LOG]" + text); }
+static void game_log(GRoom& r, const string& text) { game_to_room(r, LC_TAG_GAME_LOG + text); }
 
 // 只发给某一个真人玩家（身份牌、验人结果这类不能广播的东西）
 // 正文保留换行：整帧是长度前缀，客户端会完整收到，多行不会被拆
@@ -2361,7 +2362,7 @@ static void game_priv(GRoom& r, int idx, const string& title, const string& text
         while (n > 0 && ((unsigned char)body[n] & 0xC0) == 0x80) n--;
         body = body.substr(0, n);
     }
-    send_msg(r.ps[idx].sock, "[GAME_PRIV]" + game_clean(title, 60) + "|" + body);
+    send_msg(r.ps[idx].sock, LC_TAG_GAME_PRIV + game_clean(title, 60) + "|" + body);
 }
 
 static void game_state(GRoom& r) {
@@ -2369,7 +2370,7 @@ static void game_state(GRoom& r) {
     for (int si : r.shot_queue) {
         if (si >= 0 && si < (int)r.ps.size() && !r.ps[si].is_ai) { shot_for = r.ps[si].nick; break; }
     }
-    string out = "[GAME_ROOM]" + to_string(r.id) + "|" + to_string(r.type) + "|" + to_string(r.phase) + "|"
+    string out = LC_TAG_GAME_ROOM + to_string(r.id) + "|" + to_string(r.type) + "|" + to_string(r.phase) + "|"
                + to_string(r.round) + "|" + to_string(r.turn) + "|" + to_string(r.max_players) + "|"
                + r.owner + "|" + (r.started ? "1" : "0") + "|" + shot_for + "|";
     for (size_t i = 0; i < r.ps.size(); i++) {
@@ -2676,7 +2677,7 @@ static void uc_start(int gid) {
             r->ps[i].word = (i == r->under) ? b : a;
         }
         game_log(*r, "游戏开始！共 " + to_string(r->ps.size()) + " 人，其中 1 名卧底。");
-        for (auto& p : r->ps) if (!p.is_ai && p.sock != INVALID_SOCKET) send_msg(p.sock, "[GAME_WORD]" + p.word);
+        for (auto& p : r->ps) if (!p.is_ai && p.sock != INVALID_SOCKET) send_msg(p.sock, LC_TAG_GAME_WORD + p.word);
         game_state(*r);
     }
     uc_next(gid);
@@ -3399,7 +3400,7 @@ static void rt_schedule_ai(int gid, int idx);
 static void rt_do_action(int gid, int idx, const string& action);
 
 static void rt_broadcast(GRoom& r) {
-    string out = "[RT_STATE]" + to_string(r.id) + "|" + to_string(r.phase) + "|"
+    string out = LC_TAG_RT_STATE + to_string(r.id) + "|" + to_string(r.phase) + "|"
                + to_string(r.turn) + "|" + to_string(r.round) + "|"
                + to_string(r.rt_live) + "|" + to_string(r.rt_blank) + "|"
                + to_string((int)r.rt_shells.size() - r.rt_pos) + "|"
@@ -3416,7 +3417,7 @@ static void rt_broadcast(GRoom& r) {
     // 私密下发每个玩家自己的膛位揭示（手机/放大镜），对手不可见
     for (size_t i = 0; i < r.ps.size() && i < r.rt_reveal.size(); i++) {
         if (r.ps[i].is_ai || !r.ps[i].sock) continue;
-        string rv = "[RT_REVEAL]";
+        string rv = LC_TAG_RT_REVEAL;
         for (size_t k = 0; k < r.rt_reveal[i].size(); k++) { if (k) rv += ","; rv += to_string(r.rt_reveal[i][k].first) + ":" + to_string(r.rt_reveal[i][k].second); }
         send_msg(r.ps[i].sock, rv);
     }
@@ -3695,7 +3696,7 @@ static void rt_give_item(GRoom& r, int idx, int id) {
 static void rt_send_items(int gid, int idx) {
     GRoom* r = game_room_of(gid);
     if (!r || idx < 0 || idx >= (int)r->ps.size() || r->ps[idx].is_ai) return;
-    string out = "[RT_ITEMS]" + to_string(gid) + "|" + to_string(idx) + "|";
+    string out = LC_TAG_RT_ITEMS + to_string(gid) + "|" + to_string(idx) + "|";
     for (size_t i = 0; i < r->ps[idx].rt_items.size(); i++) { if (i) out += ","; out += to_string(r->ps[idx].rt_items[i]); }
     send_msg(r->ps[idx].sock, out);
 }
@@ -4002,9 +4003,9 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         }
     }
 
-    if (msg.find("[GAME_HALL]") == 0) {
+    if (msg.find(LC_TAG_GAME_HALL) == 0) {
         lock_guard<recursive_mutex> lk(g_gmx);
-        string out = "[GAME_HALL]";
+        string out = LC_TAG_GAME_HALL;
         bool first = true;
         for (auto& kv : g_grooms) {
             GRoom& r = kv.second;
@@ -4017,7 +4018,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         return;
     }
 
-    if (msg.find("[GAME_NEW]") == 0) {
+    if (msg.find(LC_TAG_GAME_NEW) == 0) {
         string rest = msg.substr(10);
         size_t bar = rest.find('|');
         int type = atoi(rest.c_str());
@@ -4040,13 +4041,13 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         GPlayer p; p.nick = me; p.sock = s; p.is_ai = false; p.alive = true; p.voted = false; p.votes = 0; p.ai_level = 0; p.rt_signed = false;
         r.ps.push_back(p);
         g_grooms[r.id] = r;
-        send_msg(s, "[GAME_ENTER]" + to_string(r.id));
+        send_msg(s, LC_TAG_GAME_ENTER + to_string(r.id));
         game_log(g_grooms[r.id], "房间已创建，等待玩家……（房主 " + nick + "）");
         game_state(g_grooms[r.id]);
         return;
     }
 
-    if (msg.find("[GAME_JOIN]") == 0) {
+    if (msg.find(LC_TAG_GAME_JOIN) == 0) {
         int want = atoi(msg.substr(11).c_str());
         if (gid >= 0) { send_msg(s, "[GAME_ERR]你已经在房间里了"); return; }
         lock_guard<recursive_mutex> lk(g_gmx);
@@ -4058,13 +4059,13 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         for (size_t k = 0; k < r->ps.size(); k++) if (r->ps[k].nick == me) { send_msg(s, "[GAME_ERR]你已经在这个房间里"); return; }
         GPlayer p; p.nick = me; p.sock = s; p.is_ai = false; p.alive = true; p.voted = false; p.votes = 0; p.ai_level = 0; p.rt_signed = false;
         r->ps.push_back(p);
-        send_msg(s, "[GAME_ENTER]" + to_string(r->id));
+        send_msg(s, LC_TAG_GAME_ENTER + to_string(r->id));
         game_log(*r, nick + " 加入了房间");
         game_state(*r);
         return;
     }
 
-    if (msg.find("[GAME_QUIT]") == 0) {
+    if (msg.find(LC_TAG_GAME_QUIT) == 0) {
         string me = game_clean(nick, 40);
         {
             lock_guard<recursive_mutex> lk(g_gmx);
@@ -4089,11 +4090,11 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
                 else game_state(*r);
             }
         }
-        send_msg(s, "[GAME_EXIT]");
+        send_msg(s, LC_TAG_GAME_EXIT);
         return;
     }
 
-    if (msg.find("[GAME_ADD_AI]") == 0) {
+    if (msg.find(LC_TAG_GAME_ADD_AI) == 0) {
         if (gid < 0) { send_msg(s, "[GAME_ERR]先建个房间"); return; }
         string ai_arg = msg.substr(13);   // [GAME_ADD_AI] 后可选 easy/hard
         int ai_level = (ai_arg.find("hard") != string::npos) ? 1 : 0;
@@ -4114,7 +4115,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         return;
     }
 
-    if (msg.find("[GAME_START]") == 0) {
+    if (msg.find(LC_TAG_GAME_START) == 0) {
         if (gid < 0) return;
         string start_cfg;
         size_t brk = msg.find(']');
@@ -4141,7 +4142,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
     }
 
     // 夜间行动：狼人刀人 / 预言家查验 / 女巫用药，点谁就是谁
-    if (msg.find("[GAME_ACT]") == 0) {
+    if (msg.find(LC_TAG_GAME_ACT) == 0) {
         string target = g_trim(msg.substr(10));
         if (gid < 0) return;
         int idx = -1, hit = -1;
@@ -4163,7 +4164,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
     }
 
     // 出局开枪（猎人/狼王）：target 为目标昵称，"-" 或自己=放弃
-    if (msg.find("[GAME_SHOT]") == 0) {
+    if (msg.find(LC_TAG_GAME_SHOT) == 0) {
         string target = g_trim(msg.substr(11));
         if (gid < 0) return;
         int shooter = -1, hit = -1;
@@ -4187,7 +4188,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
     }
 
     // 邀请候选：列出服务器上还没进游戏房间的人
-    if (msg.find("[GAME_WHO]") == 0) {
+    if (msg.find(LC_TAG_GAME_WHO) == 0) {
         set<string> ingame;
         {
             lock_guard<recursive_mutex> lk(g_gmx);
@@ -4207,13 +4208,13 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
                 if (!dup) names.push_back(nm);
             }
         }
-        string out = "[GAME_WHO]";
+        string out = LC_TAG_GAME_WHO;
         for (size_t i = 0; i < names.size(); i++) out += (i ? "|" : "") + names[i];
         send_msg(s, out);
         return;
     }
 
-    if (msg.find("[GAME_SAY]") == 0) {
+    if (msg.find(LC_TAG_GAME_SAY) == 0) {
         string text = game_clean(msg.substr(10), 200);
         if (gid < 0 || text.empty()) return;
         int idx = -1;
@@ -4238,7 +4239,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         return;
     }
 
-    if (msg.find("[GAME_VOTE]") == 0) {
+    if (msg.find(LC_TAG_GAME_VOTE) == 0) {
         string target = g_trim(msg.substr(11));
         if (gid < 0 || target.empty()) return;
         {
@@ -4263,7 +4264,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         return;
     }
 
-    if (msg.find("[GAME_INVITE]") == 0) {
+    if (msg.find(LC_TAG_GAME_INVITE) == 0) {
         string who = g_trim(msg.substr(13));
         if (gid < 0) { send_msg(s, "[GAME_ERR]先建个房间再邀请"); return; }
         if (who.empty()) { send_msg(s, "[GAME_ERR]要邀请谁？先在输入框写昵称"); return; }
@@ -4289,11 +4290,11 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
             }
         }
         if (to == INVALID_SOCKET) { send_msg(s, "[GAME_ERR]找不到「" + who + "」，昵称要和在线列表完全一致"); return; }
-        send_msg(to, "[GAME_INV]" + nick + "|" + to_string(gid) + "|" + to_string(type));
+        send_msg(to, LC_TAG_GAME_INV + nick + "|" + to_string(gid) + "|" + to_string(type));
         for (size_t i = 0; i < room_tg.size(); i++) send_msg(room_tg[i], room_msg);
         return;
     }
-    if (msg.find("[RT_ACT]") == 0) {
+    if (msg.find(LC_TAG_RT_ACT) == 0) {
         string act = g_trim(msg.substr(8));   // [RT_ACT] 前缀长 8：self 或 enemy:<座位>
         if (gid < 0 || act.empty()) return;
         int idx = -1;
@@ -4307,7 +4308,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         if (idx >= 0) rt_do_action(gid, idx, act);
         return;
     }
-    if (msg.find("[RT_SIGN]") == 0) {
+    if (msg.find(LC_TAG_RT_SIGN) == 0) {
         if (gid < 0) return;
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
@@ -4318,15 +4319,15 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         if (idx < 0) return;
         if (r->phase != GP_RT) return;  // 必须开局后（对局中）才能签生死状，等待房/结束阶段不接受签名
         r->ps[idx].rt_signed = true;
-        string sdata = msg.size() > 9 ? msg.substr(9) : "";   // "[RT_SIGN]" 前缀长 9，其后附手写笔迹点序列
+        string sdata = msg.size() > 9 ? msg.substr(9) : "";   // LC_TAG_RT_SIGN 前缀长 9，其后附手写笔迹点序列
         if (!sdata.empty()) {
             bool found_sd = false;
             for (size_t k = 0; k < r->rt_sign_data.size(); k++)
                 if (r->rt_sign_data[k].first == r->ps[idx].nick) { r->rt_sign_data[k].second = sdata; found_sd = true; break; }
             if (!found_sd) r->rt_sign_data.push_back({ r->ps[idx].nick, sdata });
-            game_to_room(*r, "[RT_SIGN_IMG]" + to_string(r->id) + "|" + r->ps[idx].nick + "|" + sdata);  // 转发笔迹给房间内对手查看
+            game_to_room(*r, LC_TAG_RT_SIGN_IMG + to_string(r->id) + "|" + r->ps[idx].nick + "|" + sdata);  // 转发笔迹给房间内对手查看
         }
-        game_to_room(*r, "[RT_SIGN_STATE]" + to_string(r->id) + "|" + r->ps[idx].nick + "|1");
+        game_to_room(*r, LC_TAG_RT_SIGN_STATE + to_string(r->id) + "|" + r->ps[idx].nick + "|1");
         game_log(*r, r->ps[idx].nick + " 已手写签下生死状");
         if (!r->rt_action_started && rt_all_humans_signed(*r)) {
             rt_begin_action(*r);   // 所有真人签齐：正式开局（内部广播并调度 AI）
@@ -4335,7 +4336,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         }
         return;
     }
-    if (msg.find("[RT_ITEM]") == 0) {
+    if (msg.find(LC_TAG_RT_ITEM) == 0) {
         int id = atoi(g_trim(msg.substr(9)).c_str());   // [RT_ITEM] 前缀长 9
         if (gid < 0 || id < 1 || id > 9) return;
         int idx = -1;
@@ -4429,14 +4430,14 @@ static void watch_broadcast(const string& room, const string& msg, SOCKET except
     for (SOCKET c : targets) send_msg(c, msg);
 }
 static void watch_end_session(const string& room, const string& host, const string& reason) {
-    string out = "[WATCH_END]" + room + "|" + host + (reason.empty() ? "" : ("|" + reason));
+    string out = LC_TAG_WATCH_END + room + "|" + host + (reason.empty() ? "" : ("|" + reason));
     watch_broadcast(room, out);
     add_log("[一起看] 房间 " + room + " 会话结束（房主 " + host + (reason.empty() ? "" : "，" + reason) + "）", RGB(200, 80, 80));
 }
 static void watch_handle(SOCKET s, const string& nick, const string& msg) {
     string room = watch_room_of(s);
     if (room.empty()) return;
-    if (msg.find("[WATCH_START]") == 0) {
+    if (msg.find(LC_TAG_WATCH_START) == 0) {
         vector<string> f = watch_split(msg.substr(12), '|');   // [WATCH_START] 共 12 字符
         if (f.size() < 7) return;
         string host = watch_clean(f[1]);
@@ -4452,26 +4453,26 @@ static void watch_handle(SOCKET s, const string& nick, const string& msg) {
         ws.size = size; ws.duration = dur; ws.playing = false; ws.pos_ms = 0; ws.rate = 1.0f; ws.volume = 1.0f;
         ws.seq = 0; ws.last_heartbeat = time(0); ws.members.insert(nick);
         g_watch_sessions[room] = ws;
-        string out = "[WATCH_START]" + room + "|" + nick + "|" + file_id + "|" + name + "|"
+        string out = LC_TAG_WATCH_START + room + "|" + nick + "|" + file_id + "|" + name + "|"
                    + to_string(size) + "|" + to_string(dur) + "|" + hash;
         watch_broadcast(room, out, s);   // 房主本地已建会话，不回环
         add_log("[一起看] " + nick + " 在房间 " + room + " 发起《" + name + "》", RGB(0, 140, 0));
         return;
     }
-    if (msg.find("[WATCH_JOIN]") == 0) {
+    if (msg.find(LC_TAG_WATCH_JOIN) == 0) {
         lock_guard<mutex> lk(g_watch_mutex);
         auto it = g_watch_sessions.find(room);
         if (it == g_watch_sessions.end()) { send_msg(s, "[WATCH_ERR]一起看不存在或已结束"); return; }
         WatchSession& ws = it->second;
         ws.members.insert(nick);
-        string state = "[WATCH_STATE]" + room + "|" + ws.host + "|" + (ws.playing ? "1" : "0") + "|"
+        string state = LC_TAG_WATCH_STATE + room + "|" + ws.host + "|" + (ws.playing ? "1" : "0") + "|"
                      + to_string(ws.pos_ms) + "|" + to_string(ws.rate) + "|" + to_string(ws.volume) + "|"
                      + to_string(ws.seq) + "|" + to_string((long long)time(0));
         send_msg(s, state);   // 晚加入者先拿当前状态对齐
-        watch_broadcast(room, "[WATCH_JOIN]" + room + "|" + nick, s);
+        watch_broadcast(room, LC_TAG_WATCH_JOIN + room + "|" + nick, s);
         return;
     }
-    if (msg.find("[WATCH_STATE]") == 0) {
+    if (msg.find(LC_TAG_WATCH_STATE) == 0) {
         // 房主周期心跳：更新会话并广播（除房主回环）
         vector<string> f = watch_split(msg.substr(12), '|');
         if (f.size() < 8) return;
@@ -4488,7 +4489,7 @@ static void watch_handle(SOCKET s, const string& nick, const string& msg) {
         watch_broadcast(room, msg, s);
         return;
     }
-    if (msg.find("[WATCH_CTRL]") == 0) {
+    if (msg.find(LC_TAG_WATCH_CTRL) == 0) {
         vector<string> f = watch_split(msg.substr(11), '|');   // [WATCH_CTRL] 共 11 字符
         if (f.size() < 8) return;
         lock_guard<mutex> lk(g_watch_mutex);
@@ -4509,7 +4510,7 @@ static void watch_handle(SOCKET s, const string& nick, const string& msg) {
         watch_broadcast(room, msg, s);
         return;
     }
-    if (msg.find("[WATCH_LEAVE]") == 0) {
+    if (msg.find(LC_TAG_WATCH_LEAVE) == 0) {
         lock_guard<mutex> lk(g_watch_mutex);
         auto it = g_watch_sessions.find(room);
         if (it == g_watch_sessions.end()) return;
@@ -4519,11 +4520,11 @@ static void watch_handle(SOCKET s, const string& nick, const string& msg) {
             watch_end_session(room, host, "host_leave");
         } else {
             it->second.members.erase(nick);
-            watch_broadcast(room, "[WATCH_LEAVE]" + room + "|" + nick, s);
+            watch_broadcast(room, LC_TAG_WATCH_LEAVE + room + "|" + nick, s);
         }
         return;
     }
-    if (msg.find("[WATCH_END]") == 0) {
+    if (msg.find(LC_TAG_WATCH_END) == 0) {
         lock_guard<mutex> lk(g_watch_mutex);
         auto it = g_watch_sessions.find(room);
         if (it == g_watch_sessions.end() || it->second.host != nick) return;
@@ -4572,12 +4573,12 @@ static void watch_cleanup_thread() {
 static bool send_dl_to_socket(SOCKET s, const string& path, const string& name, long long total, const string& file_id, long long resume_offset, const string& sender) {
     if (s == INVALID_SOCKET) return false;
     ifstream f(path.c_str(), ios::binary);
-    if (!f.is_open()) { send_msg(s, "[DL_NACK]" + file_id + "|source_missing"); return false; }
+    if (!f.is_open()) { send_msg(s, LC_TAG_DL_NACK + file_id + "|source_missing"); return false; }
     if (resume_offset > 0) f.seekg((streamoff)resume_offset, ios::beg);
     else {
         string snd = sender; for (char& c : snd) if (c == '|' || c == '\n' || c == '\r') c = '_';
         if (snd.empty()) snd = "管理员";
-        send_msg(s, "[DL_START]" + file_id + "|" + name + "|" + to_string(total) + "|" + snd);
+        send_msg(s, LC_TAG_DL_START + file_id + "|" + name + "|" + to_string(total) + "|" + snd);
     }
     char buf[DL_CHUNK_SIZE];
     int idx = (int)(resume_offset / DL_CHUNK_SIZE);
@@ -4586,11 +4587,11 @@ static bool send_dl_to_socket(SOCKET s, const string& path, const string& name, 
         streamsize got = f.gcount();
         if (got <= 0) break;
         string chunk(buf, (size_t)got);
-        send_msg(s, "[DL_CHUNK]" + file_id + "|" + to_string(idx) + "|" + to_string((long long)got) + "\n" + chunk);
+        send_msg(s, LC_TAG_DL_CHUNK + file_id + "|" + to_string(idx) + "|" + to_string((long long)got) + "\n" + chunk);
         idx++;
     }
     f.close();
-    send_msg(s, "[DL_END]" + file_id + "|" + to_string(total));
+    send_msg(s, LC_TAG_DL_END + file_id + "|" + to_string(total));
     return true;
 }
 
@@ -4614,7 +4615,7 @@ static void dispatch_room_file(const string& room, const string& name, long long
                 string data((istreambuf_iterator<char>(f)), istreambuf_iterator<char>());
                 f.close();
                 string snd = sender; for (char& c : snd) if (c == '|' || c == '\n' || c == '\r') c = '_'; if (snd.empty()) snd = "管理员";
-                string frame = "[FILE]" + name + "|" + to_string(total) + "|" + snd + "\n" + data;
+                string frame = LC_TAG_FILE + name + "|" + to_string(total) + "|" + snd + "\n" + data;
                 for (SOCKET c : legacy_targets) send_msg(c, frame);
             }
         } else {
@@ -4637,7 +4638,7 @@ void broadcast_all(const string& msg) {
 }
 
 void broadcast_user_list() {
-    string list = "[USERS]"; string list2 = "[USERS2]";
+    string list = LC_TAG_USERS; string list2 = LC_TAG_USERS2;
     vector<SOCKET> snapshot;
     {
         lock_guard<mutex> lock(clients_mutex);
@@ -4652,7 +4653,7 @@ void broadcast_user_list() {
 }
 
 void broadcast_room_list() {
-    string rl = "[ROOMS]";
+    string rl = LC_TAG_ROOMS;
     for (auto& r : rooms_map) { rl += r.first; if (r.second.is_private) rl += "[私密]"; rl += ","; }
     broadcast_all(rl);
 }
@@ -6336,7 +6337,7 @@ void handle_client(SOCKET s) {
     string client_ip = inet_ntoa(client_addr.sin_addr);
     
     { lock_guard<mutex> lock(g_banned_mutex); if (g_banned_ips.find(client_ip) != g_banned_ips.end()) { send_msg(s, "[BANNED]你的IP已被服务器封禁"); Sleep(100); closesocket(s); return; } }
-    send_msg(s, "[WELCOME]");
+    send_msg(s, LC_TAG_WELCOME);
     string info;
     int info_r = recv_msg(s, info);
     if (info_r <= 0) { closesocket(s); return; }   // 认证前超时/关闭都清理（30s 不发登录即断开）
@@ -6344,8 +6345,8 @@ void handle_client(SOCKET s) {
     string nick, password, sb_tok, sb_uid;
     bool acc_mode = false, reg_mode = false;
 
-    if (info.find("[SET_GET]") == 0 || info.find("[SET_PUT]") == 0) {
-        bool put = (info.find("[SET_PUT]") == 0);
+    if (info.find(LC_TAG_SET_GET) == 0 || info.find(LC_TAG_SET_PUT) == 0) {
+        bool put = (info.find(LC_TAG_SET_PUT) == 0);
         string rest = info.substr(9);
         size_t b1 = rest.find('|');
         if (b1 == string::npos) { send_msg(s, "[SET_FAIL]参数不完整"); closesocket(s); return; }
@@ -6364,23 +6365,23 @@ void handle_client(SOCKET s) {
             // v8.9.5: 设个上限，避免客户端塞一段超长 payload 把 account_settings.dat 和内存撑大
             if (payload.size() > 1024) { send_msg(s, "[SET_FAIL]设置数据超长"); closesocket(s); return; }
             { lock_guard<mutex> lk(g_set_mutex); g_acc_settings[rn] = payload; acc_settings_save(); }
-            send_msg(s, "[SET_OK]");
+            send_msg(s, LC_TAG_SET_OK);
         } else {
             string v;
             { lock_guard<mutex> lk(g_set_mutex); auto it = g_acc_settings.find(rn); if (it != g_acc_settings.end()) v = it->second; }
-            send_msg(s, "[SET_DATA]" + v);
+            send_msg(s, LC_TAG_SET_DATA + v);
         }
         closesocket(s); return;
     }
 
-    if (info.find("[ACC_REG]") == 0 || info.find("[ACC_LOGIN]") == 0) {
-        reg_mode = (info.find("[ACC_REG]") == 0);
+    if (info.find(LC_TAG_ACC_REG) == 0 || info.find(LC_TAG_ACC_LOGIN) == 0) {
+        reg_mode = (info.find(LC_TAG_ACC_REG) == 0);
         string rest = reg_mode ? info.substr(9) : info.substr(11);
         size_t p = rest.find("|");
         nick = (p == string::npos) ? rest : rest.substr(0, p);
         password = (p == string::npos) ? "" : rest.substr(p + 1);
         acc_mode = true;
-    } else if (info.find("[LOGIN]") == 0) {
+    } else if (info.find(LC_TAG_LOGIN) == 0) {
         string rest = info.substr(7);
         size_t sep = rest.find("|");
         size_t sep2 = (sep == string::npos) ? string::npos : rest.find("|", sep + 1);
@@ -6389,9 +6390,9 @@ void handle_client(SOCKET s) {
         if (sep2 != string::npos) password = rest.substr(sep2 + 1);
         string err;
         if (!sb_auth("login", email, pwd, "", &nick, &sb_tok, &sb_uid, &err)) {
-            send_msg(s, "[AUTH_FAIL]" + utf8_to_gbk(err)); closesocket(s); return;
+            send_msg(s, LC_TAG_AUTH_FAIL + utf8_to_gbk(err)); closesocket(s); return;
         }
-    } else if (info.find("[REGISTER]") == 0) {
+    } else if (info.find(LC_TAG_REGISTER) == 0) {
         string rest = info.substr(10);
         size_t s1 = rest.find("|");
         size_t s2 = (s1 == string::npos) ? string::npos : rest.find("|", s1 + 1);
@@ -6402,7 +6403,7 @@ void handle_client(SOCKET s) {
         if (s3 != string::npos) password = rest.substr(s3 + 1);
         string err;
         if (!sb_auth("signup", email, pwd, wantNick, &nick, &sb_tok, &sb_uid, &err)) {
-            send_msg(s, "[AUTH_FAIL]" + utf8_to_gbk(err)); closesocket(s); return;
+            send_msg(s, LC_TAG_AUTH_FAIL + utf8_to_gbk(err)); closesocket(s); return;
         }
     } else {
         size_t p1 = info.find("|");
@@ -6432,7 +6433,7 @@ void handle_client(SOCKET s) {
     }
     if (acc_mode) {
         // 主界面的登录 / 注册只校验账号，不占用昵称，随后由客户端正式进入
-        send_msg(s, "[AUTH_OK]" + nick);
+        send_msg(s, LC_TAG_AUTH_OK + nick);
         Sleep(60);
         closesocket(s);
         return;
@@ -6473,7 +6474,7 @@ void handle_client(SOCKET s) {
     if (login_action == 3 && takeover_sock != INVALID_SOCKET) closesocket(takeover_sock);   // 更新重连：掐掉旧连接让新连接接管
 
     if (!sb_tok.empty()) sb_bind_account(nick, sb_uid, sb_tok);
-    send_msg(s, "[AUTH_OK]" + nick);
+    send_msg(s, LC_TAG_AUTH_OK + nick);
     add_log("用户登录: " + nick + " (" + client_ip + ")", RGB(0, 150, 0));
     {
         bool back = false; string oldroom;
@@ -6499,22 +6500,22 @@ void handle_client(SOCKET s) {
         // v8.9.6: 版本握手，客户端登录成功后立刻发一行 [HELLO]8.9.6
         // 放在计数之前，免得把握手算进“发言数”。
         // 老服务端没有这个分支，会把它当未知标签吞进自己的日志，不会广播出去。
-        if (msg.find("[HELLO]") == 0) {
+        if (msg.find(LC_TAG_HELLO) == 0) {
             string v = msg.substr(7);
             size_t sp = v.find_first_of(" \t\r\n");
             if (sp != string::npos) v = v.substr(0, sp);
             if (!v.empty()) conn_ver_set(s, v);
-            send_msg(s, "[HELLO_OK]" + string(MY_VERSION));
+            send_msg(s, LC_TAG_HELLO_OK + string(MY_VERSION) + "|" + to_string(LC_PROTOCOL_VERSION));
             continue;
         }
 
         { lock_guard<mutex> lock(clients_mutex); auto it = users.find(s); if (it != users.end()) { it->second.last_active = time(0); it->second.message_count++; } }
         
-        if (msg == "[PING]") { { lock_guard<mutex> lock(clients_mutex); auto pit = users.find(s); if (pit != users.end()) pit->second.last_active = time(0); } send_msg(s, "[PONG]"); continue; }
-        if (msg == "[PONG]") continue;
+        if (msg == LC_TAG_PING) { { lock_guard<mutex> lock(clients_mutex); auto pit = users.find(s); if (pit != users.end()) pit->second.last_active = time(0); } send_msg(s, LC_TAG_PONG); continue; }
+        if (msg == LC_TAG_PONG) continue;
 
         // 客户端上报自己的 UDP 召回端口
-        if (msg.find("[UDP]") == 0) {
+        if (msg.find(LC_TAG_UDP) == 0) {
             int up = atoi(msg.substr(5).c_str());
             lock_guard<mutex> lock(clients_mutex);
             auto it = users.find(s);
@@ -6522,7 +6523,7 @@ void handle_client(SOCKET s) {
             continue;
         }
         // 客户端告知：我要重启更新了
-        if (msg.find("[UPDATE_RESTART]") == 0) {
+        if (msg.find(LC_TAG_UPDATE_RESTART) == 0) {
             string rm;
             { lock_guard<mutex> lock(clients_mutex); auto it = users.find(s); if (it != users.end()) rm = it->second.room; }
             { lock_guard<mutex> lock(g_pending_mutex); g_pending_return[nick] = {rm, time(0)}; }
@@ -6530,14 +6531,14 @@ void handle_client(SOCKET s) {
             continue;
         }
 
-        if (msg.find("[UNBIND]") == 0) {
+        if (msg.find(LC_TAG_UNBIND) == 0) {
             sb_unbind_account(nick);
-            send_msg(s, "[UNBIND_OK]");
+            send_msg(s, LC_TAG_UNBIND_OK);
             continue;
         }
 
-        if (msg.find("[BIND]") == 0 || msg.find("[BINDREG]") == 0) {
-            bool isReg = (msg.find("[BINDREG]") == 0);
+        if (msg.find(LC_TAG_BIND) == 0 || msg.find(LC_TAG_BINDREG) == 0) {
+            bool isReg = (msg.find(LC_TAG_BINDREG) == 0);
             string rest = msg.substr(isReg ? 9 : 6);
             size_t s1 = rest.find("|");
             size_t s2 = (s1 == string::npos) ? string::npos : rest.find("|", s1 + 1);
@@ -6547,19 +6548,19 @@ void handle_client(SOCKET s) {
             string dn, tok, uid, err;
             bool ok = isReg ? sb_auth("signup", email, pwd, want, &dn, &tok, &uid, &err)
                             : sb_auth("login", email, pwd, "", &dn, &tok, &uid, &err);
-            if (ok) { sb_bind_account(nick, uid, tok); send_msg(s, "[BIND_OK]" + (dn.empty() ? nick : dn)); }
-            else send_msg(s, "[BIND_FAIL]" + utf8_to_gbk(err));
+            if (ok) { sb_bind_account(nick, uid, tok); send_msg(s, LC_TAG_BIND_OK + (dn.empty() ? nick : dn)); }
+            else send_msg(s, LC_TAG_BIND_FAIL + utf8_to_gbk(err));
             continue;
         }
 
-        if (msg.find("[HIST_REQ]") == 0) {
+        if (msg.find(LC_TAG_HIST_REQ) == 0) {
             string rest = msg.substr(10);
             size_t sep = rest.find("|");
             string hroom = (sep == string::npos) ? rest : rest.substr(0, sep);
             string beforeId = (sep == string::npos) ? "" : rest.substr(sep + 1);
             string tok = sb_token_of(nick);
             string data = sb_history(hroom.empty() ? "大厅" : hroom, beforeId, tok);
-            send_msg(s, "[HIST_DATA]" + utf8_to_gbk(sb_hist_lines(data)));
+            send_msg(s, LC_TAG_HIST_DATA + utf8_to_gbk(sb_hist_lines(data)));
             continue;
         }
         
@@ -6567,24 +6568,24 @@ void handle_client(SOCKET s) {
 
         if (msg.find("[WATCH_") == 0) { watch_handle(s, nick, msg); continue; }
 
-        if (msg.find("[AI_STOP]") == 0) { lock_guard<mutex> lock(g_ai_stop_mutex); g_ai_stop[nick] = true; continue; }
-        if (msg.find("[AI_REQ]") == 0) {
+        if (msg.find(LC_TAG_AI_STOP) == 0) { lock_guard<mutex> lock(g_ai_stop_mutex); g_ai_stop[nick] = true; continue; }
+        if (msg.find(LC_TAG_AI_REQ) == 0) {
             string question = msg.substr(8); string nick_copy = nick; SOCKET s_copy = s;
             thread([s_copy, question, nick_copy]() { ask_ai_with_context(question, nick_copy, s_copy); }).detach(); continue;
         }
-        if (msg == "[AI_CLEAR]") { lock_guard<mutex> lock(g_ai_ctx_mutex); g_ai_contexts[nick].history.clear(); send_msg(s, "[AI_RESP][对话已清空]"); continue; }
+        if (msg == LC_TAG_AI_CLEAR) { lock_guard<mutex> lock(g_ai_ctx_mutex); g_ai_contexts[nick].history.clear(); send_msg(s, "[AI_RESP][对话已清空]"); continue; }
         
-        if (msg.find("[RECALL]") == 0) {
+        if (msg.find(LC_TAG_RECALL) == 0) {
             string msg_id = msg.substr(8); lock_guard<mutex> lock(g_msg_mutex); auto it = g_msg_records.find(msg_id);
             if (it != g_msg_records.end()) {
-                if (it->second.sender == s) { broadcast_room("[RECALLED]" + msg_id, it->second.room); broadcast_room("[系统] " + nick + " 撤回了一条消息", it->second.room); g_msg_records.erase(it); }
+                if (it->second.sender == s) { broadcast_room(LC_TAG_RECALLED + msg_id, it->second.room); broadcast_room("[系统] " + nick + " 撤回了一条消息", it->second.room); g_msg_records.erase(it); }
                 else send_msg(s, "[系统] 不能撤回别人的消息");
             } else send_msg(s, "[系统] 消息不存在或已过期");
             continue;
         }
         
         // v8.9.9 消息编辑：[EDIT]msg_id|新内容，仅本人、2 分钟内；广播 [EDITED]
-        if (msg.find("[EDIT]") == 0) {
+        if (msg.find(LC_TAG_EDIT) == 0) {
             string rest = msg.substr(6);
             size_t bar = rest.find('|');
             if (bar == string::npos) { send_msg(s, "[系统] 编辑格式错误"); continue; }
@@ -6597,11 +6598,11 @@ void handle_client(SOCKET s) {
             if (eit->second.sender != s) { send_msg(s, "[系统] 只能编辑自己发送的消息"); continue; }
             if (time(0) - eit->second.send_time > 120) { send_msg(s, "[系统] 超过 2 分钟，不能编辑"); continue; }
             eit->second.content = edit_text;
-            broadcast_room("[EDITED]" + edit_id + "|" + edit_text, eit->second.room);
+            broadcast_room(LC_TAG_EDITED + edit_id + "|" + edit_text, eit->second.room);
             continue;
         }
 
-        if (msg.find("[JOINROOM]") == 0) {
+        if (msg.find(LC_TAG_JOINROOM) == 0) {
             size_t p = msg.find("|"); string room, pwd;
             if (p != string::npos) { room = msg.substr(10, p - 10); pwd = msg.substr(p + 1); } else room = msg.substr(10);
             auto rit = rooms_map.find(room);
@@ -6615,31 +6616,31 @@ void handle_client(SOCKET s) {
             continue;
         }
         
-        if (msg.find("[UPLOAD_START]") == 0) {
+        if (msg.find(LC_TAG_UPLOAD_START) == 0) {
             string rest = msg.substr(14); size_t p1 = rest.find("|"), p2 = rest.find("|", p1 + 1);
             if (p1 != string::npos && p2 != string::npos) {
                 string file_id = rest.substr(0, p1); string filename = rest.substr(p1 + 1, p2 - p1 - 1); long long total = _atoi64(rest.substr(p2 + 1).c_str());
-                if (g_max_upload_mb > 0 && total > g_max_upload_mb * 1024LL * 1024LL) { send_msg(s, "[UPLOAD_NACK]" + file_id + "|too_large"); continue; }
+                if (g_max_upload_mb > 0 && total > g_max_upload_mb * 1024LL * 1024LL) { send_msg(s, LC_TAG_UPLOAD_NACK + file_id + "|too_large"); continue; }
                 string save_path = srv_unique_media_path(filename);
                 string part_path = save_path + ".part";
                 unique_ptr<ofstream> out(new ofstream(part_path.c_str(), ios::binary | ios::trunc));
-                if (!out->is_open()) { send_msg(s, "[UPLOAD_NACK]" + file_id + "|disk_error"); continue; }
+                if (!out->is_open()) { send_msg(s, LC_TAG_UPLOAD_NACK + file_id + "|disk_error"); continue; }
                 UploadSession sess;
                 sess.file_id = file_id; sess.filename = filename; sess.total_size = total; sess.received = 0; sess.next_pct = 5; sess.room = "大厅"; { lock_guard<mutex> ulock(clients_mutex); auto uit = users.find(s); if (uit != users.end()) sess.room = uit->second.room; } sess.sender_nick = nick; sess.last_active = time(0); sess.save_path = save_path; sess.part_path = part_path; sess.out = move(out);
                 { lock_guard<mutex> lock(g_uploads_mutex); g_uploads[file_id] = move(sess); }
-                send_msg(s, "[UPLOAD_ACK]" + file_id + "|0");
+                send_msg(s, LC_TAG_UPLOAD_ACK + file_id + "|0");
             }
             continue;
         }
-        if (msg.find("[UPLOAD_QUERY]") == 0) {
+        if (msg.find(LC_TAG_UPLOAD_QUERY) == 0) {
             string file_id = msg.substr(14);
             lock_guard<mutex> lock(g_uploads_mutex);
             auto it = g_uploads.find(file_id);
-            if (it != g_uploads.end()) send_msg(s, "[UPLOAD_ACK]" + file_id + "|" + to_string(it->second.received));
-            else send_msg(s, "[UPLOAD_NACK]" + file_id);
+            if (it != g_uploads.end()) send_msg(s, LC_TAG_UPLOAD_ACK + file_id + "|" + to_string(it->second.received));
+            else send_msg(s, LC_TAG_UPLOAD_NACK + file_id);
             continue;
         }
-        if (msg.find("[UPLOAD_CHUNK]") == 0) {
+        if (msg.find(LC_TAG_UPLOAD_CHUNK) == 0) {
             size_t nl = msg.find("\n");
             if (nl != string::npos) {
                 string header = msg.substr(0, nl); string data = msg.substr(nl + 1);
@@ -6656,14 +6657,14 @@ void handle_client(SOCKET s) {
                             if (!dup) { it->second.received_chunks.insert(chunk_idx); it->second.received += data_len; }
                             it->second.last_active = time(0);
                             int pct = (int)(it->second.received * 100 / (it->second.total_size ? it->second.total_size : 1));
-                            if (pct >= it->second.next_pct) { it->second.next_pct = ((pct / 5) + 1) * 5; send_msg(s, "[UPLOAD_PROGRESS]" + file_id + "|" + to_string(it->second.received)); }
+                            if (pct >= it->second.next_pct) { it->second.next_pct = ((pct / 5) + 1) * 5; send_msg(s, LC_TAG_UPLOAD_PROGRESS + file_id + "|" + to_string(it->second.received)); }
                         }
                     }
                 }
             }
             continue;
         }
-        if (msg.find("[UPLOAD_END]") == 0) {
+        if (msg.find(LC_TAG_UPLOAD_END) == 0) {
             string file_id = msg.substr(12);
             string fn, room, sender, save_path, part_path; long long total = 0; bool complete = false;
             {
@@ -6693,17 +6694,17 @@ void handle_client(SOCKET s) {
             continue;
         }
         // v9.0.2 M3: 客户端断线重连后查询下行续传偏移，服务器按上报 offset 定向续发
-        if (msg.find("[DL_QUERY]") == 0) {
+        if (msg.find(LC_TAG_DL_QUERY) == 0) {
             string rest = msg.substr(10); size_t p = rest.find("|");
             string fid = (p == string::npos) ? rest : rest.substr(0, p);
             long long off = (p == string::npos) ? 0 : _atoi64(rest.substr(p + 1).c_str());
             DlFile df; bool found = false;
             { lock_guard<mutex> lk(g_dl_mutex); auto it = g_dl_files.find(fid); if (it != g_dl_files.end()) { df = it->second; it->second.last_active = time(0); found = true; } }
             if (found) {
-                send_msg(s, "[DL_ACK]" + fid + "|" + to_string(off));
+                send_msg(s, LC_TAG_DL_ACK + fid + "|" + to_string(off));
                 thread([s, df, off]() { send_dl_to_socket(s, df.path, df.filename, df.total, df.file_id, off, ""); }).detach();
             } else {
-                send_msg(s, "[DL_NACK]" + fid + "|session_expired");
+                send_msg(s, LC_TAG_DL_NACK + fid + "|session_expired");
             }
             continue;
         }
@@ -6712,7 +6713,7 @@ void handle_client(SOCKET s) {
         { lock_guard<mutex> lock(clients_mutex); auto it = users.find(s); if (it == users.end()) break; muted = it->second.muted; cr = it->second.room; }
         if (muted) { send_msg(s, "[系统] 你已被禁言！"); continue; }
         
-        if (msg.find("[FILE]") == 0 || msg.find("[IMAGE]") == 0) {
+        if (msg.find(LC_TAG_FILE) == 0 || msg.find(LC_TAG_IMAGE) == 0) {
             broadcast_room("[文件] " + nick + " 发送了文件", cr, s);
             broadcast_room(msg, cr, s);
             send_msg(s, "[系统] 文件已发送");
@@ -6733,7 +6734,7 @@ void handle_client(SOCKET s) {
         // ===== v8.9.5 新协议 =====
 
         // 语音消息：[VOICE]秒|字节\n<wav>，透传时把昵称写进头部
-        if (msg.find("[VOICE]") == 0) {
+        if (msg.find(LC_TAG_VOICE) == 0) {
 
             size_t nl = msg.find('\n');
             if (nl != string::npos) {
@@ -6741,7 +6742,7 @@ void handle_client(SOCKET s) {
                 string head = msg.substr(7, nl - 7);
                 string secs = head.substr(0, head.find('|'));
                 string body = msg.substr(nl + 1);
-                string out_new = "[VOICE]" + nick + "|" + head + "\n" + body;
+                string out_new = LC_TAG_VOICE + nick + "|" + head + "\n" + body;
                 string out_old = "[系统] " + nick + " 发了一条语音（" + secs + " 秒），你的客户端版本不支持播放";
                 broadcast_room_mixed(cr, out_new, out_old, s);
                 // v9.0.2 S2: 服务器端落盘并在聊天区显示语音气泡（双击播放，S3 内置播放器）
@@ -6757,16 +6758,16 @@ void handle_client(SOCKET s) {
         }
 
         // 动作消息 /me /roll
-        if (msg.find("[EMOTE]") == 0) {
+        if (msg.find(LC_TAG_EMOTE) == 0) {
 
             string act = msg.substr(7);
-            if (!act.empty()) broadcast_room_mixed(cr, "[EMOTE]" + nick + "|" + act, "* " + nick + " " + act, s);
+            if (!act.empty()) broadcast_room_mixed(cr, LC_TAG_EMOTE + nick + "|" + act, "* " + nick + " " + act, s);
             continue;
 
         }
 
         // 引用回复：[QUOTE]qid|qsender|excerpt|正文
-        if (msg.find("[QUOTE]") == 0) {
+        if (msg.find(LC_TAG_QUOTE) == 0) {
 
             string rest = msg.substr(7);
             size_t p1 = rest.find('|'); if (p1 == string::npos) continue;
@@ -6779,9 +6780,9 @@ void handle_client(SOCKET s) {
             string msg_id = to_string(time(0)) + to_string(rand() % 1000);
             { lock_guard<mutex> lock(g_msg_mutex); g_msg_records[msg_id] = {msg_id, s, nick, cr, time(0), rp}; }
 
-            broadcast_room_mixed(cr, "[Q]" + msg_id + "|" + qid + "|" + qs + "|" + qe + "|" + nick + "|" + rp,
+            broadcast_room_mixed(cr, LC_TAG_Q + msg_id + "|" + qid + "|" + qs + "|" + qe + "|" + nick + "|" + rp,
                                  "[" + msg_id + "]" + nick + ": 「引用 " + qs + "：" + qe + "」" + rp, s);
-            if (conn_is_new(s)) send_msg(s, "[ACK]" + msg_id);
+            if (conn_is_new(s)) send_msg(s, LC_TAG_ACK + msg_id);
             add_log("[" + cr + "] " + nick + ": " + rp);
             sb_enqueue_message(nick, cr, rp);
             continue;
@@ -6789,10 +6790,10 @@ void handle_client(SOCKET s) {
         }
 
         // 已读回执：只发给支持 8.9.5 新协议的连接
-        if (msg.find("[READ]") == 0) {
+        if (msg.find(LC_TAG_READ) == 0) {
             vector<SOCKET> rts;
             { lock_guard<mutex> lk(clients_mutex); for (SOCKET c : clients) { auto it = users.find(c); if (it != users.end() && c != s && it->second.room == cr) rts.push_back(c); } }
-            for (SOCKET c : rts) if (conn_is_new(c)) send_msg(c, "[READ]" + nick);
+            for (SOCKET c : rts) if (conn_is_new(c)) send_msg(c, LC_TAG_READ + nick);
             continue;
         }
 
@@ -6803,9 +6804,9 @@ void handle_client(SOCKET s) {
             if (body.empty()) { send_msg(s, "[系统] 用法: @所有人 内容"); continue; }
             string all_id = to_string(time(0)) + to_string(rand() % 1000);
             { lock_guard<mutex> lock(g_msg_mutex); g_msg_records[all_id] = {all_id, s, nick, cr, time(0), body}; }
-            broadcast_room_mixed(cr, "[ATALL]" + all_id + "|" + nick + "|" + body,
+            broadcast_room_mixed(cr, LC_TAG_ATALL + all_id + "|" + nick + "|" + body,
                                  "[" + all_id + "]" + nick + ": @所有人 " + body, s);
-            if (conn_is_new(s)) send_msg(s, "[ACK]" + all_id);
+            if (conn_is_new(s)) send_msg(s, LC_TAG_ACK + all_id);
             add_log("[" + cr + "] " + nick + " @所有人: " + body);
             sb_enqueue_message(nick, cr, "@所有人 " + body);
             continue;
@@ -6843,7 +6844,7 @@ void handle_client(SOCKET s) {
         { lock_guard<mutex> lock(g_msg_mutex); g_msg_records[msg_id] = {msg_id, s, nick, cr, time(0), msg}; }
         string display = "[" + msg_id + "]" + nick + ": " + msg;
         broadcast_room(display, cr, s);
-        if (conn_is_new(s)) send_msg(s, "[ACK]" + msg_id);
+        if (conn_is_new(s)) send_msg(s, LC_TAG_ACK + msg_id);
         add_log(msg, g_c_text, 3, "", cr, nick, "", 0);
         sb_enqueue_message(nick, cr, msg);
     }
@@ -7211,7 +7212,7 @@ void layout_server(int w, int h) {
 }
 void srv_quit(HWND hwnd) {
     server_running = false;
-    { lock_guard<mutex> lock(clients_mutex); for (SOCKET c : clients) send_msg(c, "[SERVER_SHUTDOWN]"); }
+    { lock_guard<mutex> lock(clients_mutex); for (SOCKET c : clients) send_msg(c, LC_TAG_SERVER_SHUTDOWN); }
     Sleep(180);
     { lock_guard<mutex> lock(clients_mutex); for (SOCKET c : clients) closesocket(c); clients.clear(); }
     if (g_listen_sock != INVALID_SOCKET) { closesocket(g_listen_sock); g_listen_sock = INVALID_SOCKET; }
@@ -7765,7 +7766,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (MessageBoxA(hwnd, ("确定删除房间 '" + n + "'？").c_str(), "确认", MB_YESNO | MB_ICONWARNING) == IDYES) {
                         vector<SOCKET> moved; { lock_guard<mutex> lock(clients_mutex); for (SOCKET c : clients) if (users[c].room == n) moved.push_back(c); }
                         for (SOCKET c : moved) send_msg(c, "[SYSTEM] 房间已删除，你已移至大厅");
-                        rooms_map.erase(n); broadcast_all("[ROOMDEL]" + n); broadcast_room_list(); update_lists(); broadcast_user_list();
+                        rooms_map.erase(n); broadcast_all(LC_TAG_ROOMDEL + n); broadcast_room_list(); update_lists(); broadcast_user_list();
                     }
                 }
             }
