@@ -218,6 +218,37 @@ string format_file_size(long long bytes) {
     else snprintf(b, sizeof(b), "%lld B", bytes);
     return string(b);
 }
+// ===== v9.0.4 M6：崩溃记录与运行日志（best-effort，文件落在 exe 同目录） =====
+bool g_run_log_enabled = true;
+static string lc_exe_dir() {
+    char buf[MAX_PATH]; GetModuleFileNameA(NULL, buf, MAX_PATH);
+    char* s = strrchr(buf, '\\'); if (s) { s[1] = 0; return string(buf); }
+    return string("");
+}
+static LONG WINAPI lc_crash_filter(EXCEPTION_POINTERS* ep) {
+    string f = lc_exe_dir() + "client_crash.log";
+    FILE* fp = fopen(f.c_str(), "a");
+    if (fp) {
+        SYSTEMTIME st; GetLocalTime(&st);
+        DWORD code = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+        void* addr = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionAddress : NULL;
+        fprintf(fp, "[%04d-%02d-%02d %02d:%02d:%02d] 崩溃 异常码=0x%08X 地址=%p PID=%lu\n",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+            code, addr, GetCurrentProcessId());
+        fclose(fp);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+void lc_log(const char* tag, const string& msg) {
+    if (!g_run_log_enabled) return;
+    FILE* fp = fopen((lc_exe_dir() + "client_run.log").c_str(), "a");
+    if (!fp) return;
+    SYSTEMTIME st; GetLocalTime(&st);
+    fprintf(fp, "[%04d-%02d-%02d %02d:%02d:%02d] [%s] %s\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+        tag ? tag : "", msg.c_str());
+    fclose(fp);
+}
 HFONT g_font = NULL, g_title_font = NULL, g_small_font = NULL, g_tiny_font = NULL;
 HBRUSH g_bg = NULL, g_panel_bg = NULL, g_edit_bg = NULL, g_status_bg = NULL, g_light_bg = NULL, g_well_bg = NULL;
 int current_theme = 1, current_font_size = 20;
@@ -538,6 +569,7 @@ void load_config() {
                 else if (k == "max_upload_mb") { long long mv = _atoi64(v.c_str()); if (mv >= 0) g_max_upload_mb = mv; }
                 else if (k == "play_rate") { double pr = atof(v.c_str()); if (pr >= 0.25 && pr <= 4.0) g_play_rate = (float)pr; }
                 else if (k == "play_volume") { int pv = atoi(v.c_str()); if (pv >= 0 && pv <= 100) g_play_volume = pv; }
+                else if (k == "run_log") g_run_log_enabled = (atoi(v.c_str()) != 0);
             }
         }
     }
@@ -546,7 +578,7 @@ void save_config() {
     ofstream f(config_path);
     if (f) {
         RECT rc; GetWindowRect(g_hwnd, &rc);
-        f << "theme=" << current_theme << "\nthemefollow=" << (g_theme_follow ? 1 : 0) << "\nfont=" << current_font_size << "\nclip=" << (g_clipboard_enabled ? 1 : 0) << "\nsound=" << (g_notify_sound ? 1 : 0) << "\nautoscan=" << (g_auto_scan ? 1 : 0) << "\nvoice_rate=" << g_voice_rate << "\nmax_upload_mb=" << g_max_upload_mb << "\nplay_rate=" << g_play_rate << "\nplay_volume=" << g_play_volume << "\n";
+        f << "theme=" << current_theme << "\nthemefollow=" << (g_theme_follow ? 1 : 0) << "\nfont=" << current_font_size << "\nclip=" << (g_clipboard_enabled ? 1 : 0) << "\nsound=" << (g_notify_sound ? 1 : 0) << "\nautoscan=" << (g_auto_scan ? 1 : 0) << "\nvoice_rate=" << g_voice_rate << "\nmax_upload_mb=" << g_max_upload_mb << "\nplay_rate=" << g_play_rate << "\nplay_volume=" << g_play_volume << "\nrun_log=" << (g_run_log_enabled ? 1 : 0) << "\n";
         f << "last_online=" << (g_last_online ? 1 : 0) << "\nlast_nick=" << g_last_nick << "\nlast_addr=" << g_last_addr << "\nlast_pwd=" << g_last_pwd << "\nlast_room=" << g_last_room << "\n";
         f << "win_x=" << (rc.left * 100 / g_scale100) << "\nwin_y=" << (rc.top * 100 / g_scale100) << "\nwin_w=" << ((rc.right - rc.left) * 100 / g_scale100) << "\nwin_h=" << ((rc.bottom - rc.top) * 100 / g_scale100) << "\n";
     }
@@ -4766,6 +4798,7 @@ void recv_thread(SOCKET s) {
     // 只有“当前在用的这条连接”断了才报掉线；被重连替换掉的旧线程静默退出
     if (s == sock && running && connected) {
         connected = false;
+        lc_log("conn", "与服务器断开连接");
         lock_guard<mutex> lock(msg_mutex); msg_queue.push("[系统] 与服务器断开连接");
         PostMessageA(g_hwnd, WM_SERVER_CLOSED, 0, 0);
     }
@@ -8278,6 +8311,7 @@ void start_reconnect() {
             if (ar.find(LC_TAG_AUTH_OK) == 0) {
                 if (ar.length() > 10) my_nickname = ar.substr(10);
                 connected = true; running = true; g_reconnecting = false; g_last_online = true;
+                lc_log("conn", "已连接服务器，昵称=" + my_nickname);
                 send_msg(LC_TAG_HELLO + string(MY_VERSION));
                 if (g_wake_port > 0) send_msg(LC_TAG_UDP + to_string(g_wake_port));
                 if (!want_room.empty() && want_room != "大厅") { current_room = want_room; send_msg(LC_TAG_JOINROOM + current_room); }
@@ -11773,6 +11807,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR lpCmdLine, int nS) {
     string dir = path; size_t ps = dir.find_last_of("\\/"); if (ps != string::npos) dir = dir.substr(0, ps + 1);
     config_path = dir + "client_config.ini";
     load_config();
+    SetUnhandledExceptionFilter(lc_crash_filter);
+    lc_log("start", "客户端启动 v" MY_VERSION);
     ShowStartupSplash(hi);
     WNDCLASSA wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = "ClientV883";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1)); wc.hbrBackground = NULL; RegisterClassA(&wc);
