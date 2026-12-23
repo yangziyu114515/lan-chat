@@ -103,6 +103,12 @@ if (Test-Path -LiteralPath $gmSrc) {
     [IO.File]::WriteAllText((Join-Path $Build 'server_games_gbk.cpp'), [IO.File]::ReadAllText($gmSrc, [Text.Encoding]::UTF8), $gbk)
     Log '转码 server_games.cpp -> build\server_games_gbk.cpp'
 }
+# v9.0.4 M3：一起看信令文件同样转码
+$wtSrc = Join-Path $Root 'src\server\server_watch.cpp'
+if (Test-Path -LiteralPath $wtSrc) {
+    [IO.File]::WriteAllText((Join-Path $Build 'server_watch_gbk.cpp'), [IO.File]::ReadAllText($wtSrc, [Text.Encoding]::UTF8), $gbk)
+    Log '转码 server_watch.cpp -> build\server_watch_gbk.cpp'
+}
 # v9.0.4：头文件（公共协议 protocol.h、本机私有密钥 secrets_local.h）同样转成 GBK 副本放到 build\。
 # 先清掉上一次的副本，避免源文件已删除时 build\ 里还残留旧副本而被误编进去。
 $common = Join-Path $Root 'src\common'
@@ -144,6 +150,9 @@ try {
     if (Test-Path -LiteralPath (Join-Path $Build 'server_games_gbk.cpp')) {
         Run $Gpp @('-c','server_games_gbk.cpp','-o','server_games.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server 多人游戏模块编译'
     }
+    if (Test-Path -LiteralPath (Join-Path $Build 'server_watch_gbk.cpp')) {
+        Run $Gpp @('-c','server_watch_gbk.cpp','-o','server_watch.o','-std=c++11','-O2','-finput-charset=GBK','-fexec-charset=GBK') 'server 一起看模块编译'
+    }
 
     # 4) 资源
     $prep = @("--preprocessor=$Gcc",'--preprocessor-arg=-E','--preprocessor-arg=-xc++','--preprocessor-arg=-DRC_INVOKED','-I.')
@@ -156,6 +165,7 @@ try {
     $serverObjs = @('server.o')
     if (Test-Path -LiteralPath (Join-Path $Build 'server_roulette.o')) { $serverObjs += 'server_roulette.o' }
     if (Test-Path -LiteralPath (Join-Path $Build 'server_games.o')) { $serverObjs += 'server_games.o' }
+    if (Test-Path -LiteralPath (Join-Path $Build 'server_watch.o')) { $serverObjs += 'server_watch.o' }
     Run $Gpp (@($serverObjs,'server_res.o','-o',"server_$tagVer.exe") + $libs + @('-std=c++11','-O2','-mwindows','-static','-s')) 'server 链接'
 
     Copy-Item "client_$tagVer.exe" (Join-Path $Dist "client_$tagVer.exe") -Force

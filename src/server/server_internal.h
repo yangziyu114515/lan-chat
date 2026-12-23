@@ -10,6 +10,7 @@
 #include <deque>
 #include <iterator>
 #include <ctime>
+#include <atomic>
 #include <winsock2.h>
 using namespace std;
 
@@ -144,3 +145,19 @@ void wolf_submit(int gid, int idx, int target);
 void wolf_do_shoot(int gid, int shooter, int target);
 void murder_start(int gid);
 void murder_settle(int gid);
+
+struct RoomInfo { string name; bool is_private; string password; };
+struct UserInfo { string nickname, room, ip; bool muted; time_t join_time, last_active; int message_count; int udp_port; };
+
+// 连接表与辅助（定义在 server.cpp）
+extern vector<SOCKET> clients;
+extern map<SOCKET, UserInfo> users;
+extern mutex clients_mutex;
+extern atomic<bool> server_running;
+bool conn_is_watch(SOCKET s);
+void add_log(const string& msg, COLORREF clr = RGB(0, 0, 0), int kind = 0, const string& open_path = "", const string& room = "", const string& sender = "", const string& tm = "", int self = 0);
+
+// 一起看信令入口（定义在 server_watch.cpp）
+void watch_handle(SOCKET s, const string& nick, const string& msg);
+void watch_on_disconnect(SOCKET s);
+void watch_cleanup_thread();
