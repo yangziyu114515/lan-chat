@@ -6,6 +6,10 @@
 #include <set>
 #include <utility>
 #include <mutex>
+#include <algorithm>
+#include <deque>
+#include <iterator>
+#include <ctime>
 #include <winsock2.h>
 using namespace std;
 
@@ -122,3 +126,21 @@ void rt_do_item(int gid, int idx, int id);
 void rt_begin_action(GRoom& r);
 bool rt_all_humans_signed(GRoom& r);
 void rt_broadcast(GRoom& r);
+
+// 游戏共享辅助（定义在 server.cpp）
+string game_clean(const string& s, size_t maxlen);
+void game_state(GRoom& r);
+
+// 谁是卧底 / 狼人杀 / 剧本杀入口（定义在 server_games.cpp）
+void uc_start(int gid);
+void uc_next(int gid);
+void uc_settle(int gid);
+void uc_check_votes(int gid);
+void wolf_start(int gid, const string& cfg);
+void wolf_settle(int gid);
+void wolf_tick_force(int gid);
+void wolf_shot_timeout(int gid);
+void wolf_submit(int gid, int idx, int target);
+void wolf_do_shoot(int gid, int shooter, int target);
+void murder_start(int gid);
+void murder_settle(int gid);
