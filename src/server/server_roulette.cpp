@@ -35,6 +35,11 @@ void rt_broadcast(GRoom& r) {
     }
 }
 
+// 开枪过场信令：shooter=开枪者，target=目标（-1 视为朝自己），shell=1实弹/0空包，dmg=本次伤害
+static void rt_broadcast_shot(GRoom& r, int shooter, int target, int shell, int dmg) {
+    game_to_room(r, LC_TAG_RT_SHOT + to_string(shooter) + "|" + to_string(target) + "|" + to_string(shell) + "|" + to_string(dmg));
+}
+
 // 膛位前移（开枪/啤酒退弹）：所有玩家揭示序号 -1，被发射的第 1 发移除
 static void rt_reveal_shift(GRoom& r) {
     for (auto& rv : r.rt_reveal) {
@@ -118,28 +123,79 @@ static bool rt_advance(GRoom& r, int from) {
     return false;
 }
 
-// 简单人机：纯本地启发式，不调云端。按剩余实弹概率决定朝己/朝敌，带少量失误。
+// 查询自己是否已揭示当前膛位：1=实弹 0=空包 -1=未知
+static int rt_known_current(GRoom& r, int idx) {
+    if (idx < 0 || idx >= (int)r.rt_reveal.size()) return -1;
+    for (size_t k = 0; k < r.rt_reveal[idx].size(); k++)
+        if (r.rt_reveal[idx][k].first == 1) return r.rt_reveal[idx][k].second;
+    return -1;
+}
+
+static bool rt_has_item(GRoom& r, int idx, int id) {
+    if (idx < 0 || idx >= (int)r.ps.size()) return false;
+    for (int v : r.ps[idx].rt_items) if (v == id) return true;
+    return false;
+}
+
+// AI 开枪前的道具使用：优先回血、看清膛位、化解已知实弹、控制对手。道具不占回合。
+static void rt_ai_use_items(GRoom& r, int idx) {
+    if (idx < 0 || idx >= (int)r.ps.size()) return;
+    int myhp = (idx < (int)r.rt_hp.size()) ? r.rt_hp[idx] : 4;
+    int opp = -1;
+    for (size_t i = 0; i < r.ps.size(); i++) if ((int)i != idx && r.ps[i].alive) { opp = (int)i; break; }
+    int shells = (int)r.rt_shells.size() - r.rt_pos;
+    if (myhp < 4 && rt_has_item(r, idx, 3)) rt_do_item(r.id, idx, 3);            // 香烟：先把血抬起来
+    if (rt_has_item(r, idx, 1)) rt_do_item(r.id, idx, 1);                        // 放大镜：看清当前膛位
+    int known = rt_known_current(r, idx);
+    if (known == 1) {                                                             // 已知实弹：先翻空，翻不了就退掉
+        if (rt_has_item(r, idx, 7)) rt_do_item(r.id, idx, 7);
+        else if (rt_has_item(r, idx, 2) && shells > 1) rt_do_item(r.id, idx, 2);
+    }
+    if (opp >= 0 && rt_has_item(r, idx, 4)) rt_do_item(r.id, idx, 4);            // 手铐：锁住对手下回合
+}
+
+// 简单人机：纯本地启发式，结合已揭示膛位、血量对比与道具策略决定朝己/朝敌，保留少量随机失误。
 static string rt_ai_easy(GRoom& r, int idx) {
     int live = 0, blank = 0;
     for (int i = r.rt_pos; i < (int)r.rt_shells.size(); i++) { if (r.rt_shells[i]) live++; else blank++; }
     int tot = live + blank;
     double p = tot > 0 ? (double)live / tot : 0.5;
     int myhp = (idx < (int)r.rt_hp.size()) ? r.rt_hp[idx] : 4;
-    int tgt = -1, best = 99;
+    int opp = -1, opphp = 4, best = 99;
     for (size_t i = 0; i < r.ps.size(); i++) {
         if ((int)i == idx || !r.ps[i].alive) continue;
         int h = (i < r.rt_hp.size()) ? r.rt_hp[i] : 4;
-        if (h < best) { best = h; tgt = (int)i; }
+        if (h < best) { best = h; opp = (int)i; opphp = h; }
     }
-    int roll = rand() % 100;
+    int known = rt_known_current(r, idx);
     bool shoot_self;
-    if (myhp <= 1 && p > 0.30) shoot_self = false;       // 残血且实弹概率不低：绝不朝自己
-    else if (p >= 0.55) shoot_self = false;              // 实弹多：打对手
-    else if (p <= 0.35) shoot_self = true;               // 空包多：朝自己赌继续
-    else shoot_self = (myhp >= 2 && roll < 55);          // 中间档偏保守
-    if (roll < 15) shoot_self = true;                    // 简单 AI 偶尔失误
-    if (shoot_self || tgt < 0) return "self";
-    return "enemy:" + to_string(tgt);
+    if (known == 1) shoot_self = false;                 // 已知实弹：绝不朝自己
+    else if (known == 0) shoot_self = true;             // 已知空包：朝自己赌继续行动
+    else if (myhp <= 1) shoot_self = (p <= 0.25);      // 残血：只在很安全时才朝自己
+    else if (p >= 0.50) shoot_self = false;             // 实弹偏多：打对手
+    else if (p <= 0.30) shoot_self = true;              // 空包偏多：朝自己
+    else shoot_self = (myhp >= opphp);                  // 均势：血量占优才敢赌自己
+    if (!shoot_self && opp >= 0 && opphp <= 2 && rt_has_item(r, idx, 5))
+        rt_do_item(r.id, idx, 5);                       // 打残血对手前先锯枪管，双倍伤害
+    int roll = rand() % 100;
+    if (roll < 8) shoot_self = true;                    // 保留少量随机失误
+    if (shoot_self || opp < 0) return "self";
+    return "enemy:" + to_string(opp);
+}
+
+static string rt_item_name(int id) {
+    switch (id) {
+        case 1: return "放大镜"; case 2: return "啤酒"; case 3: return "香烟";
+        case 4: return "手铐";   case 5: return "手锯"; case 6: return "肾上腺素";
+        case 7: return "逆转器"; case 8: return "过期药品"; case 9: return "手机";
+        default: return "?";
+    }
+}
+
+static string rt_items_desc(const vector<int>& inv) {
+    string s;
+    for (size_t k = 0; k < inv.size(); k++) { if (k) s += ","; s += rt_item_name(inv[k]); }
+    return s.empty() ? "无" : s;
 }
 
 // 困难人机：把局面发给 DeepSeek（复用 g_ai_model / g_ai_hard_model），只取 self / enemy:座位号。
@@ -151,16 +207,26 @@ static string rt_ai_hard(int gid, int idx) {
         if (!r || r->phase != GP_RT || r->turn != idx || idx >= (int)r->ps.size() || !r->ps[idx].alive) return "";
         int live = 0, blank = 0;
         for (int i = r->rt_pos; i < (int)r->rt_shells.size(); i++) { if (r->rt_shells[i]) live++; else blank++; }
-        state = "你的座位号(从0开始)=" + to_string(idx) + "，你的HP=" + to_string(idx < (int)r->rt_hp.size() ? r->rt_hp[idx] : 4) + "。\n";
-        state += "剩余枪膛：实弹 " + to_string(live) + " 发，空包 " + to_string(blank) + " 发（顺序未知）。\n存活玩家：\n";
+        rt_ai_use_items(*r, idx);  // 云端决策前先做安全的道具预用（回血/看膛/控场）
+        int myhp = idx < (int)r->rt_hp.size() ? r->rt_hp[idx] : 4;
+        state = "你的座位号(从0开始)=" + to_string(idx) + "，你的HP=" + to_string(myhp) + "。\n";
+        state += "你持有道具：" + rt_items_desc(r->ps[idx].rt_items) + "。\n";
+        int known = rt_known_current(*r, idx);
+        state += "当前膛位你已知：" + string(known < 0 ? "未知" : (known == 1 ? "实弹（危险）" : "空包（安全）")) + "。\n";
+        state += "剩余枪膛：实弹 " + to_string(live) + " 发，空包 " + to_string(blank) + " 发（顺序未知）。\n";
+        state += (r->rt_sawed >= 0 ? "已锯短枪管：下一发实弹对" + r->ps[r->rt_sawed].nick + "造成双倍伤害。\n" : "");
+        state += (r->rt_cuffed >= 0 ? "手铐已给" + r->ps[r->rt_cuffed].nick + "，其下回合将被跳过。\n" : "");
+        state += "存活玩家：\n";
         for (size_t i = 0; i < r->ps.size(); i++) if (r->ps[i].alive) {
             state += "  座位" + to_string(i) + " " + r->ps[i].nick + " HP=" + to_string(i < r->rt_hp.size() ? r->rt_hp[i] : 4)
-                   + ((int)i == idx ? "（你）" : "") + "\n";
+                   + " 道具[" + rt_items_desc(r->ps[i].rt_items) + "]" + ((int)i == idx ? "（你）" : "") + "\n";
         }
     }
-    string sys = "你是恶魔轮盘赌里的困难 AI 玩家。规则：枪膛随机装实弹/空包、顺序未知，只知道剩余数量；"
+    string sys = "你是恶魔轮盘赌里的困难 AI 玩家，决策要稳健且有攻击性。规则：枪膛随机装实弹/空包、顺序未知，只知道剩余数量；"
         "朝自己开枪若为空包可继续行动，若为实弹掉1血并换边；朝对手开枪若为实弹对手掉1血，无论空实都换边；"
-        "每人 4 点生命，血量归零淘汰，最后存活者胜。只输出一个动作，不要解释、不要引号：朝自己输出 self；朝某对手输出 enemy:座位号（例如 enemy:1）。";
+        "每人 4 点生命，血量归零淘汰，最后存活者胜。"
+        "策略提示：残血不要轻易朝自己；实弹偏多时优先打对手；已知当前是实弹绝不朝自己，已知空包可朝自己继续行动；对手残血时优先集火。"
+        "只输出一个动作，不要解释、不要引号：朝自己输出 self；朝某对手输出 enemy:座位号（例如 enemy:1）。";
     string model = g_ai_hard_model.empty() ? g_ai_model : g_ai_hard_model;
     string ans = game_ai(sys, state + "\n请给出下一步动作（self 或 enemy:座位号）：", 80, model);
     if (ans.empty()) return "";
@@ -201,7 +267,7 @@ static void rt_schedule_ai(int gid, int idx) {
         } else {
             lock_guard<recursive_mutex> lk(g_gmx);
             GRoom* r = game_room_of(gid);
-            if (r) act = rt_ai_easy(*r, idx);
+            if (r) { rt_ai_use_items(*r, idx); act = rt_ai_easy(*r, idx); }
         }
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
@@ -263,9 +329,11 @@ void rt_do_action(int gid, int idx, const string& action) {
     rt_reveal_shift(*r);  // 膛位前移，私密揭示的槽位序号同步 -1
     r->round++;
     string me = r->ps[idx].nick;
+    int dmg = 0;
+    int eff_target = (action == "self") ? idx : target;
     if (action == "self") {
         if (shell == 1) {
-            int dmg = (r->rt_sawed == idx) ? 2 : 1;
+            dmg = (r->rt_sawed == idx) ? 2 : 1;
             if (idx < (int)r->rt_hp.size()) r->rt_hp[idx] -= dmg;
             int hp = (idx < (int)r->rt_hp.size()) ? r->rt_hp[idx] : 0;
             game_log(*r, me + " 朝自己扣下扳机——砰！实弹！HP -" + to_string(dmg) + "（剩 " + to_string(hp) + "）");
@@ -280,7 +348,7 @@ void rt_do_action(int gid, int idx, const string& action) {
     } else {
         string tn = r->ps[target].nick;
         if (shell == 1) {
-            int dmg = (r->rt_sawed == idx) ? 2 : 1;
+            dmg = (r->rt_sawed == idx) ? 2 : 1;
             if (target < (int)r->rt_hp.size()) r->rt_hp[target] -= dmg;
             int hp = (target < (int)r->rt_hp.size()) ? r->rt_hp[target] : 0;
             game_log(*r, me + " 朝 " + tn + " 开枪——砰！实弹！" + tn + " HP -" + to_string(dmg) + "（剩 " + to_string(hp) + "）");
@@ -292,6 +360,7 @@ void rt_do_action(int gid, int idx, const string& action) {
             rt_advance(*r, idx);
         }
     }
+    rt_broadcast_shot(*r, idx, eff_target, shell, dmg);
     if (r->phase == GP_RT && r->rt_pos >= (int)r->rt_shells.size()) rt_reload(*r);
     rt_broadcast(*r);
 }

@@ -4415,6 +4415,10 @@ bool g_rt_gun_drag = false; POINT g_rt_gun_last = { 0, 0 };
 float g_rt_gun_last_ang = 0.0f;     // 拖拽旋转时上一次鼠标相对枪中心的极角（弧度）
 RECT g_rt_mid_rect = { 0, 0, 0, 0 }; // 中央枪区面板矩形（拖拽局部重绘）
 vector<pair<int,int>> g_rt_revealed; // 自己被私密揭示的膛位：(槽位序号1-based, 1实/0空)
+// 开枪过场动画（[RT_SHOT] 驱动）
+bool g_rt_shot_active = false;      // 过场是否正在播放
+float g_rt_shot_p = 1.0f;           // 进度 0→1
+int g_rt_shot_shooter = -1, g_rt_shot_target = -1, g_rt_shot_shell = 0, g_rt_shot_dmg = 0;
 int g_rt_log_scroll = 0;            // 战斗记录向上滚动的像素偏移（0=贴底最新，>0=翻看历史）
 RECT g_rt_log_rect = { 0, 0, 0, 0 };   // 战斗记录面板矩形（滚轮命中）
 RECT g_rt_log_sb = { 0, 0, 0, 0 };      // 战斗记录滚动条轨道热区（已向两侧扩边便于点击）
@@ -9934,6 +9938,50 @@ static void rt_paint_who_panel(HDC dc, int W, int H, const ThemeFull& t, HFONT h
     }
 }
 
+// 开枪过场：枪口闪光 + 实弹/空包结果字幕，由 [RT_SHOT] 驱动
+static void rt_draw_shot_cutscene(HDC dc, int W, int H, HFONT ht, HFONT hs) {
+    if (!g_rt_shot_active) return;
+    float p = g_rt_shot_p;
+    int cx = W / 2, cy = H / 2;
+    if (g_rt_gun_rect.right > g_rt_gun_rect.left) {
+        cx = (g_rt_gun_rect.left + g_rt_gun_rect.right) / 2;
+        cy = (g_rt_gun_rect.top + g_rt_gun_rect.bottom) / 2;
+    }
+    // 暗场遮罩
+    HBRUSH bm = CreateSolidBrush(RGB(12, 9, 14));
+    RECT full = { 0, 0, W, H }; FillRect(dc, &full, bm); DeleteObject(bm);
+    // 枪口闪光（前 0.22 秒）：实弹暖橙，空包冷灰蓝
+    if (p < 0.22f) {
+        float fp = p / 0.22f;
+        int R = SC(80) + (int)((1.0f - fp) * SC(170));
+        COLORREF fc = g_rt_shot_shell ? RGB(255, 196, 104) : RGB(170, 190, 215);
+        HBRUSH fb = CreateSolidBrush(fc);
+        HGDIOBJ ob = SelectObject(dc, fb);
+        for (int k = 3; k >= 1; k--) {
+            int rr = R * k / 3;
+            Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
+        }
+        SelectObject(dc, ob); DeleteObject(fb);
+    }
+    string sn = (g_rt_shot_shooter >= 0 && g_rt_shot_shooter < (int)g_rt_players.size()) ? g_rt_players[g_rt_shot_shooter].nick : "?";
+    string tn = (g_rt_shot_target >= 0 && g_rt_shot_target < (int)g_rt_players.size()) ? g_rt_players[g_rt_shot_target].nick : "?";
+    bool self = g_rt_shot_target == g_rt_shot_shooter;
+    string title = g_rt_shot_shell ? "砰！" : "咔哒……";
+    string sub;
+    if (g_rt_shot_shell) {
+        sub = self ? (sn + " 朝自己开枪，HP -" + to_string(g_rt_shot_dmg))
+                   : (sn + " 朝 " + tn + " 开枪，HP -" + to_string(g_rt_shot_dmg));
+    } else {
+        sub = self ? (sn + " 朝自己开枪，空包弹，安然无恙")
+                   : (sn + " 朝 " + tn + " 开枪，空包弹，躲过一劫");
+    }
+    COLORREF tc = g_rt_shot_shell ? RGB(255, 96, 78) : RGB(150, 192, 235);
+    RECT tr = { 0, cy - SC(74), W, cy - SC(12) };
+    gg_txt(dc, title, tr, tc, ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT sr = { 0, cy + SC(8), W, cy + SC(48) };
+    gg_txt(dc, sub, sr, RGB(234, 228, 217), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
 static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT ht, HFONT hs) {
     rt_assets_load();
     g_rt_btnn = 0; g_rt_seatn = 0; g_rt_item_btnn = 0;
@@ -10256,6 +10304,8 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
 
     // 邀请浮层（轮盘赌独立绘制，复用通用几何与点击路由）
     rt_paint_who_panel(dc, W, H, t, ht, hs);
+    // 开枪过场（最上层）
+    rt_draw_shot_cutscene(dc, W, H, ht, hs);
 }
 
 static void gg_paint(HWND hwnd, HDC hdc0) {
@@ -10754,6 +10804,11 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_game_vfade += 0.17f; if (g_game_vfade > 1.0f) g_game_vfade = 1.0f;
             need = true;
         }
+        if (g_rt_shot_active) {
+            g_rt_shot_p += 0.045f;   // 约 0.9 秒播完
+            if (g_rt_shot_p >= 1.0f) { g_rt_shot_p = 1.0f; g_rt_shot_active = false; }
+            need = true;
+        }
         if (need) InvalidateRect(hwnd, NULL, FALSE);
         else KillTimer(hwnd, 1);
         return 0;
@@ -11120,6 +11175,19 @@ void game_on_server_msg(const string& msg) {
             for (size_t i = 0; i < g_rt_players.size(); i++) if (g_rt_players[i].nick == sn) g_rt_players[i].signed_ = on;
             if (sn == my_nickname) g_rt_signed = on;
             if (g_game_wnd) InvalidateRect(g_game_wnd, NULL, FALSE);
+        }
+        return;
+    }
+    if (msg.find(LC_TAG_RT_SHOT) == 0) {
+        vector<string> f = gg_split(msg.substr(9), '|');   // LC_TAG_RT_SHOT 长 9
+        if (f.size() >= 4) {
+            g_rt_shot_shooter = atoi(f[0].c_str());
+            g_rt_shot_target = atoi(f[1].c_str());
+            g_rt_shot_shell = atoi(f[2].c_str());
+            g_rt_shot_dmg = atoi(f[3].c_str());
+            g_rt_shot_active = true;
+            g_rt_shot_p = 0.0f;
+            if (g_game_wnd) { SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE); }
         }
         return;
     }
