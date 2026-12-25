@@ -4419,6 +4419,10 @@ vector<pair<int,int>> g_rt_revealed; // 自己被私密揭示的膛位：(槽位
 bool g_rt_shot_active = false;      // 过场是否正在播放
 float g_rt_shot_p = 1.0f;           // 进度 0→1
 int g_rt_shot_shooter = -1, g_rt_shot_target = -1, g_rt_shot_shell = 0, g_rt_shot_dmg = 0;
+// 道具过场动画（[RT_ITEMFX] 驱动）
+bool g_rt_item_active = false;
+float g_rt_item_p = 1.0f;
+int g_rt_item_idx = -1, g_rt_item_id = -1, g_rt_item_tgt = -1;
 int g_rt_log_scroll = 0;            // 战斗记录向上滚动的像素偏移（0=贴底最新，>0=翻看历史）
 RECT g_rt_log_rect = { 0, 0, 0, 0 };   // 战斗记录面板矩形（滚轮命中）
 RECT g_rt_log_sb = { 0, 0, 0, 0 };      // 战斗记录滚动条轨道热区（已向两侧扩边便于点击）
@@ -9938,7 +9942,7 @@ static void rt_paint_who_panel(HDC dc, int W, int H, const ThemeFull& t, HFONT h
     }
 }
 
-// 开枪过场：枪口闪光 + 实弹/空包结果字幕，由 [RT_SHOT] 驱动
+// 开枪过场：枪口闪光 + 实弹/空包结果字幕，由 [RT_SHOT] 驱动（底图保留，枪身转动动画可见）
 static void rt_draw_shot_cutscene(HDC dc, int W, int H, HFONT ht, HFONT hs) {
     if (!g_rt_shot_active) return;
     float p = g_rt_shot_p;
@@ -9947,9 +9951,6 @@ static void rt_draw_shot_cutscene(HDC dc, int W, int H, HFONT ht, HFONT hs) {
         cx = (g_rt_gun_rect.left + g_rt_gun_rect.right) / 2;
         cy = (g_rt_gun_rect.top + g_rt_gun_rect.bottom) / 2;
     }
-    // 暗场遮罩
-    HBRUSH bm = CreateSolidBrush(RGB(12, 9, 14));
-    RECT full = { 0, 0, W, H }; FillRect(dc, &full, bm); DeleteObject(bm);
     // 枪口闪光（前 0.22 秒）：实弹暖橙，空包冷灰蓝
     if (p < 0.22f) {
         float fp = p / 0.22f;
@@ -9975,10 +9976,34 @@ static void rt_draw_shot_cutscene(HDC dc, int W, int H, HFONT ht, HFONT hs) {
         sub = self ? (sn + " 朝自己开枪，空包弹，安然无恙")
                    : (sn + " 朝 " + tn + " 开枪，空包弹，躲过一劫");
     }
+    RECT band = { W / 2 - SC(190), cy - SC(86), W / 2 + SC(190), cy + SC(58) };
+    gg_round_r(dc, band, SC(10), RGB(18, 14, 18), RGB(98, 76, 55));
     COLORREF tc = g_rt_shot_shell ? RGB(255, 96, 78) : RGB(150, 192, 235);
-    RECT tr = { 0, cy - SC(74), W, cy - SC(12) };
+    RECT tr = { band.left, cy - SC(74), band.right, cy - SC(12) };
     gg_txt(dc, title, tr, tc, ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    RECT sr = { 0, cy + SC(8), W, cy + SC(48) };
+    RECT sr = { band.left, cy + SC(8), band.right, cy + SC(48) };
+    gg_txt(dc, sub, sr, RGB(234, 228, 217), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+// 道具过场：图标 + 道具名 + 谁使用了它，由 [RT_ITEMFX] 驱动
+static void rt_draw_itemfx(HDC dc, int W, int H, HFONT ht, HFONT hs) {
+    if (!g_rt_item_active) return;
+    float p = g_rt_item_p;
+    // 入场上浮 + 结尾淡出
+    float ease = p < 0.18f ? p / 0.18f : 1.0f;
+    int rise = (int)((1.0f - ease) * SC(18));
+    int cx = W / 2, cy = H / 2 + rise;
+    string sn = (g_rt_item_idx >= 0 && g_rt_item_idx < (int)g_rt_players.size()) ? g_rt_players[g_rt_item_idx].nick : "?";
+    string tn = (g_rt_item_tgt >= 0 && g_rt_item_tgt < (int)g_rt_players.size()) ? g_rt_players[g_rt_item_tgt].nick : "";
+    string name = (g_rt_item_id >= 1 && g_rt_item_id <= 9) ? rt_item_name(g_rt_item_id) : "?";
+    string sub = tn.empty() ? (sn + " 使用了「" + name + "」") : (sn + " 对 " + tn + " 使用了「" + name + "」");
+    RECT band = { cx - SC(170), cy - SC(64), cx + SC(170), cy + SC(64) };
+    gg_round_r(dc, band, SC(12), RGB(20, 17, 22), RGB(98, 76, 55));
+    RECT ir = { cx - SC(34), cy - SC(44), cx + SC(34), cy + SC(2) };
+    rt_draw_item_icon(dc, g_rt_item_id, ir, 1, true, hs);
+    RECT nr = { band.left, cy + SC(6), band.right, cy + SC(28) };
+    gg_txt(dc, name, nr, RGB(228, 194, 124), ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT sr = { band.left, cy + SC(30), band.right, cy + SC(54) };
     gg_txt(dc, sub, sr, RGB(234, 228, 217), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -10180,7 +10205,16 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
         }
     }
     g_rt_gun_cx = gunCX; g_rt_gun_cy = gunCY; g_rt_gun_w = gunW; g_rt_gun_h = gunH;
-    if (!g_rt_skip_gun) rt_draw_img_rot(dc, rt_gun_source(gunW, gunH) ? rt_gun_source(gunW, gunH) : g_rt_img_gun, gunCX, gunCY, gunW, gunH, g_rt_gun_angle);  // 用预缩放源图，旋转不再重采样原图
+    float effAng = g_rt_gun_angle;
+    int recX = 0, recY = 0;
+    if (g_rt_shot_active) {
+        float k = g_rt_shot_p;
+        float sweep = sinf(k * 3.14159265f) * 24.0f;   // 开枪瞬间枪身扫动，随后回正
+        effAng += sweep;
+        float kick = sinf(k * 3.14159265f) * SC(10);    // 后坐位移
+        recY -= (int)kick;
+    }
+    if (!g_rt_skip_gun) rt_draw_img_rot(dc, rt_gun_source(gunW, gunH) ? rt_gun_source(gunW, gunH) : g_rt_img_gun, gunCX + recX, gunCY + recY, gunW, gunH, effAng);  // 用预缩放源图，旋转不再重采样原图
 
     int cy = gunY + gunH + SC(8);
     // 枪膛剩余实/空徽章（服务器开枪后实时递减；只显示数量，不揭示顺序）
@@ -10306,6 +10340,8 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
     rt_paint_who_panel(dc, W, H, t, ht, hs);
     // 开枪过场（最上层）
     rt_draw_shot_cutscene(dc, W, H, ht, hs);
+    // 道具过场（最上层）
+    rt_draw_itemfx(dc, W, H, ht, hs);
 }
 
 static void gg_paint(HWND hwnd, HDC hdc0) {
@@ -10809,6 +10845,11 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_rt_shot_p >= 1.0f) { g_rt_shot_p = 1.0f; g_rt_shot_active = false; }
             need = true;
         }
+        if (g_rt_item_active) {
+            g_rt_item_p += 0.05f;    // 约 0.8 秒播完
+            if (g_rt_item_p >= 1.0f) { g_rt_item_p = 1.0f; g_rt_item_active = false; }
+            need = true;
+        }
         if (need) InvalidateRect(hwnd, NULL, FALSE);
         else KillTimer(hwnd, 1);
         return 0;
@@ -11187,6 +11228,18 @@ void game_on_server_msg(const string& msg) {
             g_rt_shot_dmg = atoi(f[3].c_str());
             g_rt_shot_active = true;
             g_rt_shot_p = 0.0f;
+            if (g_game_wnd) { SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE); }
+        }
+        return;
+    }
+    if (msg.find(LC_TAG_RT_ITEMFX) == 0) {
+        vector<string> f = gg_split(msg.substr(11), '|');   // LC_TAG_RT_ITEMFX 长 11
+        if (f.size() >= 3) {
+            g_rt_item_idx = atoi(f[0].c_str());
+            g_rt_item_id = atoi(f[1].c_str());
+            g_rt_item_tgt = atoi(f[2].c_str());
+            g_rt_item_active = true;
+            g_rt_item_p = 0.0f;
             if (g_game_wnd) { SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE); }
         }
         return;

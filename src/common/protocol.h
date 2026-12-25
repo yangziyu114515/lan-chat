@@ -80,6 +80,7 @@
 #define LC_TAG_RT_PRIV "[RT_PRIV]"
 #define LC_TAG_RT_REVEAL "[RT_REVEAL]"
 #define LC_TAG_RT_SHOT "[RT_SHOT]"
+#define LC_TAG_RT_ITEMFX "[RT_ITEMFX]"
 #define LC_TAG_RT_SIGN_IMG "[RT_SIGN_IMG]"
 #define LC_TAG_RT_SIGN_STATE "[RT_SIGN_STATE]"
 #define LC_TAG_RT_SIGN "[RT_SIGN]"

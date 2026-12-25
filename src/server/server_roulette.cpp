@@ -40,6 +40,11 @@ static void rt_broadcast_shot(GRoom& r, int shooter, int target, int shell, int 
     game_to_room(r, LC_TAG_RT_SHOT + to_string(shooter) + "|" + to_string(target) + "|" + to_string(shell) + "|" + to_string(dmg));
 }
 
+// 道具过场信令：使用者|道具id|目标座位（-1 无目标）
+static void rt_broadcast_itemfx(GRoom& r, int idx, int id, int tgt) {
+    game_to_room(r, LC_TAG_RT_ITEMFX + to_string(idx) + "|" + to_string(id) + "|" + to_string(tgt));
+}
+
 // 膛位前移（开枪/啤酒退弹）：所有玩家揭示序号 -1，被发射的第 1 发移除
 static void rt_reveal_shift(GRoom& r) {
     for (auto& rv : r.rt_reveal) {
@@ -171,14 +176,15 @@ static string rt_ai_easy(GRoom& r, int idx) {
     bool shoot_self;
     if (known == 1) shoot_self = false;                 // 已知实弹：绝不朝自己
     else if (known == 0) shoot_self = true;             // 已知空包：朝自己赌继续行动
-    else if (myhp <= 1) shoot_self = (p <= 0.25);      // 残血：只在很安全时才朝自己
-    else if (p >= 0.50) shoot_self = false;             // 实弹偏多：打对手
-    else if (p <= 0.30) shoot_self = true;              // 空包偏多：朝自己
-    else shoot_self = (myhp >= opphp);                  // 均势：血量占优才敢赌自己
+    else if (opphp <= 1) shoot_self = false;            // 对手濒死：优先集火收掉
+    else if (myhp <= 1) shoot_self = (p <= 0.18);       // 残血：极保守，只在很安全时才朝自己
+    else if (p >= 0.55) shoot_self = false;             // 实弹偏多：打对手
+    else if (p <= 0.28) shoot_self = true;             // 空包偏多：朝自己
+    else shoot_self = (myhp > opphp);                   // 均势：血量占优才敢赌自己
     if (!shoot_self && opp >= 0 && opphp <= 2 && rt_has_item(r, idx, 5))
         rt_do_item(r.id, idx, 5);                       // 打残血对手前先锯枪管，双倍伤害
     int roll = rand() % 100;
-    if (roll < 8) shoot_self = true;                    // 保留少量随机失误
+    if (roll < 6) shoot_self = true;                    // 保留少量随机失误
     if (shoot_self || opp < 0) return "self";
     return "enemy:" + to_string(opp);
 }
@@ -433,6 +439,7 @@ void rt_do_item(int gid, int idx, int id) {
         inv.erase(inv.begin() + pos);
         r->rt_cuffed = tgt;
         game_log(*r, me + " 给 " + r->ps[tgt].nick + " 戴上手铐，其下回合将被跳过");
+        rt_broadcast_itemfx(*r, idx, id, tgt);
     } else if (id == 5) {
         inv.erase(inv.begin() + pos);
         r->rt_sawed = idx;
@@ -450,6 +457,7 @@ void rt_do_item(int gid, int idx, int id) {
         tinv.erase(tinv.begin() + stealPos);
         inv.push_back(stolen);  // 临时放入自己库存，递归调用立即使用
         game_log(*r, me + " 用肾上腺素偷取了 " + r->ps[tgt].nick + " 的一件道具");
+        rt_broadcast_itemfx(*r, idx, 6, tgt);
         rt_send_items(gid, tgt);
         rt_do_item(gid, idx, stolen);
         rt_send_items(gid, idx);  // 递归若提前返回（如香烟满血），外层兜底刷新自己库存
@@ -491,6 +499,7 @@ void rt_do_item(int gid, int idx, int id) {
         send_msg(r->ps[idx].sock, string("[RT_PRIV]一次性手机：枪膛第 ") + to_string(slot) + " 发（从下一发算起）是" + (typ ? "实弹（危险！）" : "空包弹（安全）") + "，已在枪上标出位置");
         game_log(*r, me + " 使用一次性手机查到枪膛第 " + to_string(slot) + " 发（结果仅本人可见）");
     }
+    if (id != 4 && id != 6) rt_broadcast_itemfx(*r, idx, id, -1);
     if (r->rt_pos >= (int)r->rt_shells.size()) rt_reload(*r);  // 啤酒退掉最后一发后弹仓为空，立即装填
     rt_broadcast(*r);
     rt_send_items(gid, idx);

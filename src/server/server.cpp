@@ -251,7 +251,7 @@ const int AI_KEY_LEN = 0;
 const unsigned char AI_KEY_XOR = 0x5A;
 string g_ai_api_key = "";
 string g_ai_model = "deepseek-chat";
-string g_ai_hard_model = "deepseek-v4.1-pro";   // 恶魔轮盘赌困难人机默认模型；ini 的 ai_hard_model 可覆盖（显式留空则回退 g_ai_model）
+string g_ai_hard_model = "deepseek-v4.1-flash";   // 恶魔轮盘赌困难人机默认模型；ini 的 ai_hard_model 可覆盖（显式留空则回退 g_ai_model）
 string g_admin_nick = "123";
 
 string g_ai_system =
