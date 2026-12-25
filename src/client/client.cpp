@@ -9465,6 +9465,7 @@ static void rt_drag_render(HWND hwnd, RECT dr) {
 
 static void rt_click(HWND hwnd, POINT pt) {
     if (g_game_type != 4) return;
+    bool fx_busy = g_rt_shot_active || g_rt_item_active;   // 过场动画播放期间禁止开枪 / 使用道具
     // 对局中按住中央枪身拖动 = 转动视角
     if (g_rt_phase == 5 && g_rt_gun_rect.right > g_rt_gun_rect.left && PtInRect(&g_rt_gun_rect, pt)) {
         g_rt_gun_drag = true; g_rt_gun_last = pt; SetCapture(hwnd); rt_drag_snapshot(hwnd);
@@ -9488,7 +9489,7 @@ static void rt_click(HWND hwnd, POINT pt) {
         return;
     }
     // 轮到自己时，点存活对手座位 = 朝他开枪
-    if (g_rt_phase == 5 && g_rt_turn == g_rt_my_idx && g_rt_my_idx >= 0) {
+    if (!fx_busy && g_rt_phase == 5 && g_rt_turn == g_rt_my_idx && g_rt_my_idx >= 0) {
         for (int i = 0; i < g_rt_seatn; i++) {
             if (PtInRect(&g_rt_seat[i], pt)) {
                 game_send("[RT_ACT]enemy:" + to_string(g_rt_seat_idx[i]));
@@ -9501,7 +9502,10 @@ static void rt_click(HWND hwnd, POINT pt) {
         for (int i = 0; i < g_rt_item_btnn; i++) {
             if (PtInRect(&g_rt_item_btn[i], pt)) {
                 int id = g_rt_item_btn_id[i];
-                if (g_rt_turn == g_rt_my_idx && g_rt_signed && g_rt_action_started) {
+                if (fx_busy) {
+                    g_rt_local_msg = "动画播放中，请稍候再行动";
+                    g_rt_local_msg_tick = GetTickCount();
+                } else if (g_rt_turn == g_rt_my_idx && g_rt_signed && g_rt_action_started) {
                     if (id >= 1 && id <= 9) game_send(LC_TAG_RT_ITEM + to_string(id));
                 } else {
                     if (!g_rt_action_started) g_rt_local_msg = "生死状尚未全部签署，签完后才能使用道具";
@@ -9520,6 +9524,12 @@ static void rt_click(HWND hwnd, POINT pt) {
         if (act == "sign_ui") { g_sign_after_start = false; rt_open_sign(); return; }
         if (act == "sign_view_self") { rt_open_sign_view(my_nickname); return; }
         if (act == "rt_help") { rt_open_help(); return; }
+        bool is_action = act.rfind("[RT_ACT]", 0) == 0;
+        if (fx_busy && is_action) {
+            g_rt_local_msg = "动画播放中，请稍候再行动";
+            g_rt_local_msg_tick = GetTickCount();
+            return;
+        }
         if (act == "[RT_ACT]self") g_rt_gun_angle = -90.0f;                       // 朝自己：枪口转向下方
         else if (act.rfind("[RT_ACT]enemy:", 0) == 0) g_rt_gun_angle = 90.0f;     // 朝对手：枪口转向上方
         if (!act.empty()) game_send(act);
@@ -9942,6 +9952,20 @@ static void rt_paint_who_panel(HDC dc, int W, int H, const ThemeFull& t, HFONT h
     }
 }
 
+// 过场进度缓动：0~0.25 easeOutCubic 弹入，之后保持
+static float rt_fx_ease(float p) {
+    if (p < 0.25f) { float e = p / 0.25f; return 1.0f - (1.0f - e) * (1.0f - e) * (1.0f - e); }
+    return 1.0f;
+}
+// 过场结尾淡出系数：0.78~1.0 由 1 降到 0
+static float rt_fx_fade(float p) { return p > 0.78f ? max(0.0f, (1.0f - p) / 0.22f) : 1.0f; }
+// 两色按 k 混合（k=0 为 a，k=1 为 b）
+static COLORREF rt_fx_blend(COLORREF a, COLORREF b, float k) {
+    int ar = GetRValue(a), ag = GetGValue(a), ab = GetBValue(a);
+    int br = GetRValue(b), bg = GetGValue(b), bb = GetBValue(b);
+    return RGB((int)(ar + (br - ar) * k), (int)(ag + (bg - ag) * k), (int)(ab + (bb - ab) * k));
+}
+
 // 开枪过场：枪口闪光 + 实弹/空包结果字幕，由 [RT_SHOT] 驱动（底图保留，枪身转动动画可见）
 static void rt_draw_shot_cutscene(HDC dc, int W, int H, HFONT ht, HFONT hs) {
     if (!g_rt_shot_active) return;
@@ -9976,21 +10000,22 @@ static void rt_draw_shot_cutscene(HDC dc, int W, int H, HFONT ht, HFONT hs) {
         sub = self ? (sn + " 朝自己开枪，空包弹，安然无恙")
                    : (sn + " 朝 " + tn + " 开枪，空包弹，躲过一劫");
     }
-    RECT band = { W / 2 - SC(190), cy - SC(86), W / 2 + SC(190), cy + SC(58) };
+    float ease = rt_fx_ease(p), fade = rt_fx_fade(p);
+    int rise = (int)((1.0f - ease) * SC(10));
+    RECT band = { W / 2 - SC(190), cy - SC(86) + rise, W / 2 + SC(190), cy + SC(58) + rise };
     gg_round_r(dc, band, SC(10), RGB(18, 14, 18), RGB(98, 76, 55));
-    COLORREF tc = g_rt_shot_shell ? RGB(255, 96, 78) : RGB(150, 192, 235);
-    RECT tr = { band.left, cy - SC(74), band.right, cy - SC(12) };
+    COLORREF tc = rt_fx_blend(g_rt_shot_shell ? RGB(255, 96, 78) : RGB(150, 192, 235), RGB(18, 14, 18), 1.0f - fade);
+    RECT tr = { band.left, cy - SC(74) + rise, band.right, cy - SC(12) + rise };
     gg_txt(dc, title, tr, tc, ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    RECT sr = { band.left, cy + SC(8), band.right, cy + SC(48) };
-    gg_txt(dc, sub, sr, RGB(234, 228, 217), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT sr = { band.left, cy + SC(8) + rise, band.right, cy + SC(48) + rise };
+    gg_txt(dc, sub, sr, rt_fx_blend(RGB(234, 228, 217), RGB(18, 14, 18), 1.0f - fade), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 // 道具过场：图标 + 道具名 + 谁使用了它，由 [RT_ITEMFX] 驱动
 static void rt_draw_itemfx(HDC dc, int W, int H, HFONT ht, HFONT hs) {
     if (!g_rt_item_active) return;
     float p = g_rt_item_p;
-    // 入场上浮 + 结尾淡出
-    float ease = p < 0.18f ? p / 0.18f : 1.0f;
+    float ease = rt_fx_ease(p), fade = rt_fx_fade(p);
     int rise = (int)((1.0f - ease) * SC(18));
     int cx = W / 2, cy = H / 2 + rise;
     string sn = (g_rt_item_idx >= 0 && g_rt_item_idx < (int)g_rt_players.size()) ? g_rt_players[g_rt_item_idx].nick : "?";
@@ -10002,9 +10027,9 @@ static void rt_draw_itemfx(HDC dc, int W, int H, HFONT ht, HFONT hs) {
     RECT ir = { cx - SC(34), cy - SC(44), cx + SC(34), cy + SC(2) };
     rt_draw_item_icon(dc, g_rt_item_id, ir, 1, true, hs);
     RECT nr = { band.left, cy + SC(6), band.right, cy + SC(28) };
-    gg_txt(dc, name, nr, RGB(228, 194, 124), ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    gg_txt(dc, name, nr, rt_fx_blend(RGB(228, 194, 124), RGB(20, 17, 22), 1.0f - fade), ht, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     RECT sr = { band.left, cy + SC(30), band.right, cy + SC(54) };
-    gg_txt(dc, sub, sr, RGB(234, 228, 217), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    gg_txt(dc, sub, sr, rt_fx_blend(RGB(234, 228, 217), RGB(20, 17, 22), 1.0f - fade), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT ht, HFONT hs) {
