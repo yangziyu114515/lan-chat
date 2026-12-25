@@ -10744,6 +10744,7 @@ void game_reset_room_state() {
     g_rt_signs.clear(); g_rt_sign_view_btn = { 0, 0, 0, 0 }; g_rt_sign_view_nick.clear();
     g_rt_btnn = 0; g_rt_seatn = 0; g_rt_item_btnn = 0;
     g_rt_my_items.clear(); g_rt_signed = false; g_rt_action_started = false; g_sign_after_start = false;
+    g_rt_shot_active = false; g_rt_shot_p = 1.0f; g_rt_item_active = false; g_rt_item_p = 1.0f;
     if (g_sign_wnd) { DestroyWindow(g_sign_wnd); g_sign_wnd = NULL; }
     if (g_sign_view_wnd) { DestroyWindow(g_sign_view_wnd); g_sign_view_wnd = NULL; }
     if (g_rt_help_wnd) { DestroyWindow(g_rt_help_wnd); g_rt_help_wnd = NULL; }
@@ -10841,12 +10842,12 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             need = true;
         }
         if (g_rt_shot_active) {
-            g_rt_shot_p += 0.045f;   // 约 0.9 秒播完
+            g_rt_shot_p += 0.032f;   // 约 0.5 秒播完
             if (g_rt_shot_p >= 1.0f) { g_rt_shot_p = 1.0f; g_rt_shot_active = false; }
             need = true;
         }
         if (g_rt_item_active) {
-            g_rt_item_p += 0.05f;    // 约 0.8 秒播完
+            g_rt_item_p += 0.035f;    // 约 0.47 秒播完
             if (g_rt_item_p >= 1.0f) { g_rt_item_p = 1.0f; g_rt_item_active = false; }
             need = true;
         }
@@ -11395,6 +11396,7 @@ void game_on_server_msg(const string& msg) {
         g_game_myword.clear(); g_game_myrole.clear(); g_game_shot_for.clear(); g_game_who_on = 0; g_game_who.clear();
         g_rt_players.clear(); g_rt_phase = 0; g_rt_turn = -1; g_rt_round = 0; g_rt_my_idx = -1;
         g_rt_btnn = 0; g_rt_seatn = 0; g_rt_item_btnn = 0;
+        g_rt_shot_active = false; g_rt_shot_p = 1.0f; g_rt_item_active = false; g_rt_item_p = 1.0f;
         if (g_game_invite_edit) ShowWindow(g_game_invite_edit, SW_HIDE);
         if (g_game_wnd) {
             g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f; SetTimer(g_game_wnd, 1, 16, NULL);
