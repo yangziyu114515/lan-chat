@@ -157,6 +157,9 @@ static void rt_ai_use_items(GRoom& r, int idx) {
         else if (rt_has_item(r, idx, 2) && shells > 1) rt_do_item(r.id, idx, 2);
     }
     if (opp >= 0 && rt_has_item(r, idx, 4)) rt_do_item(r.id, idx, 4);            // 手铐：锁住对手下回合
+    // 肾上腺素：对手身上有可偷道具时，偷过来立即使用
+    if (rt_has_item(r, idx, 6) && opp >= 0 && !r.ps[opp].rt_items.empty())
+        rt_do_item(r.id, idx, 6);
 }
 
 // 简单人机：纯本地启发式，结合已揭示膛位、血量对比与道具策略决定朝己/朝敌，保留少量随机失误。
@@ -173,11 +176,14 @@ static string rt_ai_easy(GRoom& r, int idx) {
         if (h < best) { best = h; opp = (int)i; opphp = h; }
     }
     int known = rt_known_current(r, idx);
+    bool saw_ready = (r.rt_sawed == idx);                 // 已锯枪管：下一发实弹双倍，优先打对手
     bool shoot_self;
     if (known == 1) shoot_self = false;                 // 已知实弹：绝不朝自己
     else if (known == 0) shoot_self = true;             // 已知空包：朝自己赌继续行动
+    else if (saw_ready) shoot_self = false;              // 双倍在手：优先把这一发打到对手身上
     else if (opphp <= 1) shoot_self = false;            // 对手濒死：优先集火收掉
     else if (myhp <= 1) shoot_self = (p <= 0.18);       // 残血：极保守，只在很安全时才朝自己
+    else if (myhp == 2) shoot_self = (p <= 0.32);       // 偏低：空包占优才赌自己
     else if (p >= 0.55) shoot_self = false;             // 实弹偏多：打对手
     else if (p <= 0.28) shoot_self = true;             // 空包偏多：朝自己
     else shoot_self = (myhp > opphp);                   // 均势：血量占优才敢赌自己
@@ -207,6 +213,7 @@ static string rt_items_desc(const vector<int>& inv) {
 // 困难人机：把局面发给 DeepSeek（复用 g_ai_model / g_ai_hard_model），只取 self / enemy:座位号。
 static string rt_ai_hard(int gid, int idx) {
     string state;
+    vector<int> alive_seats;
     {
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
@@ -224,6 +231,7 @@ static string rt_ai_hard(int gid, int idx) {
         state += (r->rt_cuffed >= 0 ? "手铐已给" + r->ps[r->rt_cuffed].nick + "，其下回合将被跳过。\n" : "");
         state += "存活玩家：\n";
         for (size_t i = 0; i < r->ps.size(); i++) if (r->ps[i].alive) {
+            alive_seats.push_back((int)i);
             state += "  座位" + to_string(i) + " " + r->ps[i].nick + " HP=" + to_string(i < r->rt_hp.size() ? r->rt_hp[i] : 4)
                    + " 道具[" + rt_items_desc(r->ps[i].rt_items) + "]" + ((int)i == idx ? "（你）" : "") + "\n";
         }
@@ -231,7 +239,8 @@ static string rt_ai_hard(int gid, int idx) {
     string sys = "你是恶魔轮盘赌里的困难 AI 玩家，决策要稳健且有攻击性。规则：枪膛随机装实弹/空包、顺序未知，只知道剩余数量；"
         "朝自己开枪若为空包可继续行动，若为实弹掉1血并换边；朝对手开枪若为实弹对手掉1血，无论空实都换边；"
         "每人 4 点生命，血量归零淘汰，最后存活者胜。"
-        "策略提示：残血不要轻易朝自己；实弹偏多时优先打对手；已知当前是实弹绝不朝自己，已知空包可朝自己继续行动；对手残血时优先集火。"
+        "策略提示：残血不要轻易朝自己；实弹偏多时优先打对手；已知当前是实弹绝不朝自己，已知空包可朝自己继续行动；"
+        "对手残血时优先集火；若已锯短枪管（双倍伤害），优先把这一发打到对手身上；你血量落后于对手时不要盲目赌自己。"
         "只输出一个动作，不要解释、不要引号：朝自己输出 self；朝某对手输出 enemy:座位号（例如 enemy:1）。";
     string model = g_ai_hard_model.empty() ? g_ai_model : g_ai_hard_model;
     string ans = game_ai(sys, state + "\n请给出下一步动作（self 或 enemy:座位号）：", 80, model);
@@ -243,7 +252,12 @@ static string rt_ai_hard(int gid, int idx) {
         if (colon != string::npos) {
             string num;
             for (size_t i = colon + 1; i < ans.size() && isdigit((unsigned char)ans[i]); i++) num += ans[i];
-            if (!num.empty()) return "enemy:" + num;
+            if (!num.empty()) {
+                int v = atoi(num.c_str());
+                bool ok = (v != idx);
+                for (int s : alive_seats) if (s == v) { ok = true; break; }
+                if (ok) return "enemy:" + num;
+            }
         }
     }
     if (ans.find("self") != string::npos) return "self";
