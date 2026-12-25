@@ -79,10 +79,10 @@ static void rt_reload(GRoom& r) {
     r.rt_pos = 0; r.rt_live = live; r.rt_blank = n - live;
     for (auto& rv : r.rt_reveal) rv.clear();   // 新弹仓，旧揭示全部失效
     game_log(r, "—— 重新装填：枪膛已上膛（实弹 " + to_string(live) + " / 空包 " + to_string(n - live) + "）——");
-    // 实弹打完重新装填 = 一个回合：给所有存活真人各随机补给 2 件（库存硬上限 8）
+    // 实弹打完重新装填 = 一个回合：给所有存活玩家（含 AI）各随机补给 2 件（库存硬上限 8）
     if (r.phase == GP_RT) {
         for (size_t i = 0; i < r.ps.size(); i++) {
-            if (!r.ps[i].is_ai && r.ps[i].alive) {
+            if (r.ps[i].alive) {
                 for (int k = 0; k < 2; k++) rt_give_item(r, (int)i, 1 + rand() % 9);
                 rt_send_items(r.id, (int)i);
             }
@@ -387,7 +387,7 @@ void rt_do_action(int gid, int idx, const string& action) {
 
 // 发放道具：库存硬上限 8，超出不再添加（装填回合随机发放，种类可重复，id 1~9）
 static void rt_give_item(GRoom& r, int idx, int id) {
-    if (idx < 0 || idx >= (int)r.ps.size() || r.ps[idx].is_ai) return;
+    if (idx < 0 || idx >= (int)r.ps.size()) return;
     if (id < 1 || id > 9) return;
     if ((int)r.ps[idx].rt_items.size() >= 8) return;
     r.ps[idx].rt_items.push_back(id);
