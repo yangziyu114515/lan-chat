@@ -3,16 +3,16 @@
 !include "FileFunc.nsh"
 
 !define PRODUCT_NAME      "LAN CHAT"
-!define PRODUCT_VERSION   "9.0.4"
+!define PRODUCT_VERSION   "9.0.7"
 !define PRODUCT_PUBLISHER "杨子"
 !define PRODUCT_WEB       "https://github.com/yangziyu114515/lan-chat"
 !define APP_DIR           "LanChat"
-!define EXE_CLIENT        "client_v9.0.4.exe"
-!define EXE_SERVER        "server_v9.0.4.exe"
+!define EXE_CLIENT        "client_v9.0.7.exe"
+!define EXE_SERVER        "server_v9.0.7.exe"
 !define UNINST_KEY        "Software\Microsoft\Windows\CurrentVersion\Uninstall\LanChat"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
-OutFile "..\dist\LanChat_v9.0.4_setup.exe"
+OutFile "..\dist\LanChat_v9.0.7_setup.exe"
 InstallDir "$LOCALAPPDATA\${APP_DIR}"
 InstallDirRegKey HKCU "Software\${APP_DIR}" "InstallDir"
 RequestExecutionLevel user
@@ -21,7 +21,7 @@ SetCompressorDictSize 32
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "9.0.4.0"
+VIProductVersion "9.0.7.0"
 VIAddVersionKey /LANG=2052 "ProductName"     "${PRODUCT_NAME}"
 VIAddVersionKey /LANG=2052 "FileDescription" "${PRODUCT_NAME} 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion"     "${PRODUCT_VERSION}"
@@ -71,12 +71,12 @@ Section "客户端（必需）" SEC_CLIENT
     SetOutPath "$INSTDIR\帮助"
     File /oname=使用说明.txt "..\README.txt"
     File /oname=许可协议.txt "..\LICENSE.txt"
-    File /oname=更新说明_v9.0.4.txt "..\_pub\v9.0.4\changelog_v9.0.4.md"
+    File /oname=更新说明_v9.0.7.txt "..\_pub\v9.0.7\changelog_v9.0.7.md"
     ; 收到的文件文件夹：客户端接收的文件、语音消息默认保存在这里（程序运行后也会自动创建）
     CreateDirectory "$INSTDIR\收到的文件"
     SetOutPath "$INSTDIR\收到的文件"
     FileOpen $0 "$INSTDIR\收到的文件\接收文件说明.txt" w
-    FileWrite $0 "LAN CHAT 接收的文件、语音消息会自动保存在本文件夹。$\r$\n$\r$\n安装版默认路径：$INSTDIR\收到的文件$\r$\n便携版则在 client_v9.0.4.exe 同目录的「收到的文件」文件夹内。$\r$\n"
+    FileWrite $0 "LAN CHAT 接收的文件、语音消息会自动保存在本文件夹。$\r$\n$\r$\n安装版默认路径：$INSTDIR\收到的文件$\r$\n便携版则在 client_v9.0.7.exe 同目录的「收到的文件」文件夹内。$\r$\n"
     FileClose $0
     ; 恶魔轮盘赌美术素材（牌桌背景 / 霰弹枪 / 9 个道具图标）
     CreateDirectory "$INSTDIR\rt"

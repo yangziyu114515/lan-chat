@@ -8,7 +8,7 @@
 using namespace std;
 
 // 版本号（主 TU 与各拆分 TU 共用）
-#define MY_VERSION "9.0.4"
+#define MY_VERSION "9.0.7"
 
 // DPI 缩放系数（定义在 client.cpp），SC 为按系数取整的内联换算
 extern int g_scale100;

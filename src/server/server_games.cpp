@@ -41,6 +41,7 @@ static const char* wolf_role_name(int role);
 static bool wolf_is_wolf(int role);
 static bool wolf_is_god(int role);
 void wolf_start(int gid, const string& cfg);
+static void wolf_begin(int gid);
 void wolf_settle(int gid);
 static void wolf_night(int gid);
 void wolf_tick_force(int gid);
@@ -311,6 +312,7 @@ static const char* wolf_role_name(int role) {
     switch (role) {
     case GR_WOLF:     return "狼人";
     case WR_WOLFKING: return "狼王";
+    case WR_WOLFWHITE:return "白狼王";
     case GR_SEER:     return "预言家";
     case GR_WITCH:    return "女巫";
     case WR_HUNTER:   return "猎人";
@@ -322,12 +324,96 @@ static const char* wolf_role_name(int role) {
     }
 }
 
-// 狼人阵营：普通狼 + 狼王
-static bool wolf_is_wolf(int role) { return role == GR_WOLF || role == WR_WOLFKING; }
+// 狼人阵营：普通狼 + 狼王 + 白狼王
+static bool wolf_is_wolf(int role) { return role == GR_WOLF || role == WR_WOLFKING || role == WR_WOLFWHITE; }
 // 好人神职（屠边判定用）
 static bool wolf_is_god(int role) {
     return role == GR_SEER || role == GR_WITCH || role == WR_HUNTER ||
            role == WR_GUARD || role == WR_IDIOT || role == WR_KNIGHT || role == WR_CUPID;
+}
+
+// 本局板子：特殊角色各至多 1 个；wolf=普通狼数量（不含狼王/白狼王），civil=平民数量
+struct WolfBoard {
+    int wk = 0, seer = 0, witch = 0, hunter = 0, guard = 0;
+    int idiot = 0, knight = 0, cupid = 0, wwhite = 0;
+    int civil = 0, wolf = 0;
+};
+
+// 按人数给一套平衡推荐板（客户端也有同构默认值，服务端兜底）
+static WolfBoard wolf_recommend(int n) {
+    WolfBoard b;
+    b.seer = 1; b.witch = 1;
+    if (n >= 6) b.hunter = 1;
+    if (n >= 7) b.guard = 1;
+    if (n >= 8) b.idiot = 1;
+    if (n >= 9) b.knight = 1;
+    if (n >= 10) b.cupid = 1;
+    int wolf_total = (n <= 6) ? 2 : (n <= 9 ? 3 : (n <= 12 ? 4 : 5));
+    int gods = b.seer + b.witch + b.hunter + b.guard + b.idiot + b.knight + b.cupid;
+    b.civil = n - wolf_total - gods;
+    // 人数太紧时从最可选的神开始砍，保证平民数非负
+    int* optGods[] = { &b.cupid, &b.knight, &b.idiot, &b.guard, &b.hunter };
+    for (int k = 0; k < 5 && b.civil < 0; k++) { if (*optGods[k]) { *optGods[k] = 0; b.civil++; } }
+    if (b.civil < 0) b.civil = 0;
+    if (wolf_total >= 3 && n >= 7) b.wk = 1;
+    if (wolf_total >= 4 && n >= 11) b.wwhite = 1;
+    b.wolf = wolf_total - b.wk - b.wwhite;
+    if (b.wolf < 1) b.wolf = 1;
+    return b;
+}
+
+// 解析开局 cfg。新格式 12 字段：
+// 狼王,预言家,女巫,猎人,守卫,白痴,骑士,丘比特,白狼王,平民数,普通狼数,版本=1
+// 旧格式 7 字段：狼(固定),狼王,预言家,女巫,猎人,守卫,白痴（剩余全狼、无平民）
+static bool wolf_parse_cfg(const string& cfg, int n, WolfBoard& b, string& err) {
+    vector<int> v;
+    {
+        string cur;
+        for (size_t i = 0; i <= cfg.size(); i++) {
+            char c = (i < cfg.size()) ? cfg[i] : ',';
+            if (c == ',') { if (!cur.empty()) v.push_back(atoi(cur.c_str())); cur.clear(); }
+            else if (c >= '0' && c <= '9') cur.push_back(c);
+        }
+    }
+    if (v.empty()) { b = wolf_recommend(n); return true; }
+    if ((int)v.size() >= 12) {
+        b.wk = v[0]; b.seer = v[1]; b.witch = v[2]; b.hunter = v[3]; b.guard = v[4];
+        b.idiot = v[5]; b.knight = v[6]; b.cupid = v[7]; b.wwhite = v[8];
+        b.civil = v[9]; b.wolf = v[10];
+    } else if ((int)v.size() >= 7) {
+        b.wk = v[1]; b.seer = v[2]; b.witch = v[3]; b.hunter = v[4]; b.guard = v[5]; b.idiot = v[6];
+        int gods = b.seer + b.witch + b.hunter + b.guard + b.idiot;
+        int wolf_total = n - gods;
+        b.wolf = wolf_total - b.wk;
+        b.civil = 0;
+        if (b.wolf < 1) b.wolf = 1;
+    } else {
+        b = wolf_recommend(n);
+        return true;
+    }
+    int toggles[] = { b.wk, b.seer, b.witch, b.hunter, b.guard, b.idiot, b.knight, b.cupid, b.wwhite };
+    for (int t : toggles) if (t != 0 && t != 1) { err = "角色开关参数不合法"; return false; }
+    if (b.civil < 0 || b.wolf < 0) { err = "人数配置不能为负数"; return false; }
+    int gods = b.seer + b.witch + b.hunter + b.guard + b.idiot + b.knight + b.cupid;
+    int total = b.wolf + b.wk + b.wwhite + gods + b.civil;
+    if (total != n) { err = "板子人数合计 " + to_string(total) + " 与房间人数 " + to_string(n) + " 不一致"; return false; }
+    if (b.wolf + b.wk + b.wwhite < 1) { err = "至少要有 1 个狼人阵营玩家"; return false; }
+    return true;
+}
+
+static string wolf_board_text(const WolfBoard& b) {
+    string s = "狼×" + to_string(b.wolf);
+    if (b.wk) s += " 狼王";
+    if (b.wwhite) s += " 白狼王";
+    if (b.seer) s += " 预言家";
+    if (b.witch) s += " 女巫";
+    if (b.hunter) s += " 猎人";
+    if (b.guard) s += " 守卫";
+    if (b.idiot) s += " 白痴";
+    if (b.knight) s += " 骑士";
+    if (b.cupid) s += " 丘比特";
+    if (b.civil) s += " 平民×" + to_string(b.civil);
+    return s;
 }
 
 static string gg_cat(const vector<string>& v, const string& sep) {
@@ -356,6 +442,7 @@ static bool wolf_end_check(GRoom& r) {
 
 static void wolf_ai_act(int gid, int idx, int rs);
 void wolf_submit(int gid, int idx, int target);
+void wolf_cupid_submit(int gid, int idx, int a, int b);
 static void wolf_dawn(int gid);
 static void wolf_dawn_finish(int gid);
 static void wolf_settle_finish(int gid);
@@ -400,6 +487,14 @@ static void wolf_ai_act(int gid, int idx, int rs) {
     } else if (role == WR_GUARD) {
         sys = "你在玩狼人杀，身份是守卫。只输出一个玩家昵称（可以是你自己），不要解释、不要标点。";
         usr = "今晚你要守护谁？可选目标：" + gg_cat(names, "、") + "。只输出昵称。";
+    } else if (role == WR_CUPID) {
+        if (cand.size() >= 2) {
+            int a = cand[rand() % (int)cand.size()];
+            int b = cand[rand() % (int)cand.size()];
+            while (b == a) b = cand[rand() % (int)cand.size()];
+            wolf_cupid_submit(gid, idx, a, b);
+        } else wolf_submit(gid, idx, -1);
+        return;
     } else {
         sys = "你在玩狼人杀，身份是女巫。只输出一个玩家昵称，或者输出两个字「不动」。";
         string kn;
@@ -456,6 +551,7 @@ void wolf_submit(int gid, int idx, int target) {
                     if (!r->ps[k].alive) continue;
                     if (r->roles[k] == GR_SEER) r->night_pending.insert((int)k);
                     if (r->roles[k] == WR_GUARD) r->night_pending.insert((int)k);
+                    if (r->roles[k] == WR_CUPID && r->round == 1 && r->cupid_pick.empty()) r->night_pending.insert((int)k);
                     if (r->roles[k] == GR_WITCH && (r->heal_left > 0 || r->poison_left > 0)) r->night_pending.insert((int)k);
                 }
                 // 告诉女巫刀口
@@ -500,6 +596,31 @@ void wolf_submit(int gid, int idx, int target) {
     if (dawn) wolf_dawn(gid);
 }
 
+// 丘比特首夜连情侣：a、b 为两个不同的存活玩家（可含丘比特自己）
+void wolf_cupid_submit(int gid, int idx, int a, int b) {
+    bool dawn = false;
+    {
+        lock_guard<recursive_mutex> lk(g_gmx);
+        GRoom* r = game_room_of(gid);
+        if (!r || r->phase != GP_NIGHT || r->wstage != 1) return;
+        if (idx < 0 || idx >= (int)r->ps.size() || !r->ps[idx].alive) return;
+        if (r->roles[idx] != WR_CUPID || r->night_act[idx] != -1) return;
+        if (a < 0 || b < 0 || a >= (int)r->ps.size() || b >= (int)r->ps.size() ||
+            a == b || !r->ps[a].alive || !r->ps[b].alive) return;
+        r->lovers = { a, b };
+        r->cupid_pick = { a, b };
+        r->night_act[idx] = a;
+        r->night_pending.erase(idx);
+        game_priv(*r, idx, "丘比特：姻缘已牵",
+                  "你让 " + r->ps[a].nick + " 与 " + r->ps[b].nick + " 成为情侣。\n"
+                  "情侣中一人出局，另一人会殉情（殉情不能开枪）。");
+        game_log(*r, "—— 丘比特在夜色中牵起了红线 ——");
+        game_state(*r);
+        if (r->night_pending.empty()) dawn = true;
+    }
+    if (dawn) wolf_dawn(gid);
+}
+
 // 死者是否具备开枪资格（猎人/狼王，且非被毒）。假定调用方持 g_gmx。
 static bool wolf_on_death_locked(GRoom& r, int idx, int cause) {
     if (idx < 0 || idx >= (int)r.ps.size()) return false;
@@ -517,9 +638,23 @@ static bool wolf_on_death_locked(GRoom& r, int idx, int cause) {
     return false;
 }
 
-// 开枪完成后若队列已空，按上下文续跑：0=夜间天亮，1=白天放逐
+// 情侣殉情：dead 出局后若其情侣仍存活，一并带走（殉情死亡不再触发开枪）。假定持锁。
+static void wolf_lover_chain_locked(GRoom& r, int dead) {
+    if (r.lovers.size() != 2 || dead < 0) return;
+    int other = -1;
+    if (r.lovers[0] == dead) other = r.lovers[1];
+    else if (r.lovers[1] == dead) other = r.lovers[0];
+    if (other >= 0 && other < (int)r.ps.size() && r.ps[other].alive && other != dead) {
+        r.ps[other].alive = false;
+        game_log(r, r.ps[dead].nick + " 出局，情侣 " + r.ps[other].nick + " 选择殉情");
+        wolf_on_death_locked(r, other, 4);
+    }
+}
+
+// 开枪完成后若队列已空，按上下文续跑：0=夜间天亮，1=白天放逐，2=白狼王自爆后入夜
 static void wolf_resume_after_shot(int gid, int ctx) {
     if (ctx == 0) wolf_dawn_finish(gid);
+    else if (ctx == 2) wolf_night(gid);
     else wolf_settle_finish(gid);
 }
 
@@ -537,6 +672,7 @@ void wolf_do_shoot(int gid, int shooter, int target) {
             game_log(*r, r->ps[shooter].nick + " 开枪带走了 " + r->ps[target].nick +
                      "（身份【" + wolf_role_name(r->roles[target]) + "】）");
             wolf_on_death_locked(*r, target, 3);  // 被开枪带走，猎人/狼王可连锁开枪
+            wolf_lover_chain_locked(*r, target);   // 情侣殉情
         } else {
             game_log(*r, r->ps[shooter].nick + " 放弃了开枪");
         }
@@ -625,12 +761,16 @@ static void wolf_dawn(int gid) {
             r->ps[v].alive = false;
             dead += r->ps[v].nick;
             if (wolf_on_death_locked(*r, v, 0)) need_shoot = true;
+            wolf_lover_chain_locked(*r, v);
+            if (!r->shot_queue.empty()) need_shoot = true;
         }
         if (r->witch_poison >= 0 && r->witch_poison < (int)r->ps.size() && r->ps[r->witch_poison].alive) {
             int v = r->witch_poison;
             r->ps[v].alive = false;
             dead += (dead.empty() ? "" : "、") + r->ps[v].nick;
             if (wolf_on_death_locked(*r, v, 1)) need_shoot = true;  // 被毒不能开枪
+            wolf_lover_chain_locked(*r, v);
+            if (!r->shot_queue.empty()) need_shoot = true;
         }
         if (dead.empty()) game_log(*r, "—— 天亮了，昨晚是个平安夜 ——");
         else game_log(*r, "—— 天亮了，昨晚 " + dead + " 出局 ——");
@@ -683,11 +823,17 @@ static void wolf_night(int gid) {
                 game_priv(*r, (int)i, "你的身份：预言家", "等狼人行动完，点左边一个玩家查验身份，结果只发给你。");
             } else if (ro == WR_GUARD) {
                 game_priv(*r, (int)i, "你的身份：守卫", "等狼人行动完，点左边一个玩家守护（可点自己守自己）。被守护的人当夜不会被狼刀死。");
+            } else if (ro == WR_CUPID && r->round == 1) {
+                game_priv(*r, (int)i, "你的身份：丘比特", "首夜请依次点两名玩家，把他们结为情侣（可包含你自己）。");
             } else if (ro == GR_WITCH && (r->heal_left > 0 || r->poison_left > 0)) {
                 game_priv(*r, (int)i, "你的身份：女巫", "解药 " + to_string(r->heal_left) + " 瓶，毒药 " +
                           to_string(r->poison_left) + " 瓶。\n刀口出来后会单独通知你：点被刀的人=救，点别人=毒，点自己=这夜不动。");
             } else {
-                game_priv(*r, (int)i, "你的身份：平民", "你没有夜间行动，天亮后靠发言和投票找出狼人。");
+                game_priv(*r, (int)i, "你的身份：" + string(wolf_role_name(ro)),
+                          "你没有夜间行动，天亮后靠发言和投票找出狼人。" +
+                          string(ro == WR_KNIGHT ? "\n你是骑士：白天发言阶段可用「骑士决斗」。" : "") +
+                          string(ro == WR_HUNTER ? "\n你是猎人：出局时可开枪带走一人。" : "") +
+                          string(ro == WR_IDIOT ? "\n你是白痴：被放逐时翻牌免死，但失去投票权。" : ""));
             }
         }
         game_state(*r);
@@ -696,80 +842,121 @@ static void wolf_night(int gid) {
     for (int k : aiw) thread([=]() { wolf_ai_act(gid, k, rs); }).detach();
 }
 
+// 房主点开始：校验板子并进入 GP_READY，所有玩家确认后才由 wolf_begin 发牌开局
 void wolf_start(int gid, const string& cfg) {
+    int n = 0;
+    WolfBoard board;
+    string err;
+    {
+        lock_guard<recursive_mutex> lk(g_gmx);
+        GRoom* r = game_room_of(gid);
+        if (!r || r->started) return;
+        if (r->phase == GP_READY) { game_log(*r, "正在等待玩家确认开局，请勿重复发起"); return; }
+        n = (int)r->ps.size();
+        if (n < 5) { game_log(*r, "狼人杀至少 5 人才好开局，现在 " + to_string(n) + " 个，点「加 AI」补人"); return; }
+        if (n > 16) { game_log(*r, "狼人杀最多 16 人，当前 " + to_string(n) + " 人"); return; }
+        if (!wolf_parse_cfg(cfg, n, board, err)) { game_log(*r, "开局配置无效：" + err); return; }
+        r->wolf_cfg = cfg;
+        r->wolf_board = wolf_board_text(board);
+        r->phase = GP_READY;
+        r->ready_nicks.clear();
+        for (auto& p : r->ps) if (p.is_ai) r->ready_nicks.insert(p.nick);  // AI 自动确认
+        game_log(*r, "房主发起开局，本局板子：" + r->wolf_board + "。请所有玩家点「确认开局」。");
+        game_state(*r);
+    }
+}
+
+void wolf_ready(int gid, int idx) {
+    bool begin = false;
+    {
+        lock_guard<recursive_mutex> lk(g_gmx);
+        GRoom* r = game_room_of(gid);
+        if (!r || r->phase != GP_READY) return;
+        if (idx < 0 || idx >= (int)r->ps.size()) return;
+        r->ready_nicks.insert(r->ps[idx].nick);
+        bool all = true;
+        for (auto& p : r->ps) if (!r->ready_nicks.count(p.nick)) { all = false; break; }
+        game_state(*r);
+        if (all) begin = true;
+    }
+    if (begin) wolf_begin(gid);
+}
+
+void wolf_ready_cancel(int gid) {
+    lock_guard<recursive_mutex> lk(g_gmx);
+    GRoom* r = game_room_of(gid);
+    if (!r || r->phase != GP_READY) return;
+    r->phase = GP_WAIT;
+    r->ready_nicks.clear();
+    r->wolf_board.clear();
+    game_log(*r, "房主取消了开局确认，可调整角色后重新发起");
+    game_state(*r);
+}
+
+static string wolf_role_tip(int role) {
+    switch (role) {
+    case GR_WOLF: return "夜晚和队友一起刀人，白天伪装成好人。";
+    case WR_WOLFKING: return "你是狼王：被放逐或被刀出局时可开枪带走一人（被女巫毒死不能开枪）。";
+    case WR_WOLFWHITE: return "你是白狼王：白天发言阶段可点「白狼自爆」，立即出局并带走一名玩家。";
+    case GR_SEER: return "每晚可查验一名玩家是好人还是狼人，结果只发给你。";
+    case GR_WITCH: return "解药、毒药各一瓶：解药救当夜被刀者，毒药毒杀一人，同一夜只能用一瓶。";
+    case WR_HUNTER: return "被放逐或被刀出局时可开枪带走一人（被女巫毒死不能开枪）。";
+    case WR_GUARD: return "每晚守护一人（可守自己），被守护者当夜不会被狼刀死；不能连续两晚守同一人。";
+    case WR_IDIOT: return "被放逐时翻牌免死，但从此失去投票权。";
+    case WR_KNIGHT: return "白天发言阶段可决斗一次：点「骑士决斗」再点一名玩家；对方是狼则狼死，是好人则你死。";
+    case WR_CUPID: return "首夜先选择两名玩家结为情侣；情侣一人出局，另一人会殉情（殉情不能开枪）。";
+    default: return "你没有夜间行动，白天靠发言和投票找出所有狼人。";
+    }
+}
+
+// 全员确认后正式发牌开局（由 wolf_ready 调用）
+static void wolf_begin(int gid) {
+    WolfBoard board;
+    string err;
     int n = 0;
     {
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
-        if (!r || r->started) return;
+        if (!r || r->phase != GP_READY) return;
         n = (int)r->ps.size();
-        if (n < 5) { game_log(*r, "狼人杀至少 5 人才好开局，现在 " + to_string(n) + " 个，点「加 AI」补人"); return; }
-    }
-    // 7 位配置：狼,狼王,预,女,猎,守,白；缺省（旧客户端/再来一局未带）按人数自动
-    int en[7] = { 1, (n >= 7) ? 1 : 0, 1, 1, (n >= 6) ? 1 : 0, (n >= 7) ? 1 : 0, (n >= 9) ? 1 : 0 };
-    if (!cfg.empty()) {
-        vector<string> parts; string cur;
-        for (size_t i = 0; i < cfg.size(); i++) {
-            char c = cfg[i];
-            if (c == ',') { parts.push_back(cur); cur.clear(); }
-            else if (c >= '0' && c <= '9') cur.push_back(c);
+        if (!wolf_parse_cfg(r->wolf_cfg, n, board, err)) {
+            game_log(*r, "开局配置无效：" + err);
+            r->phase = GP_WAIT; r->ready_nicks.clear();
+            game_state(*r);
+            return;
         }
-        if (!cur.empty()) parts.push_back(cur);
-        for (int i = 0; i < 7 && i < (int)parts.size(); i++) en[i] = (atoi(parts[i].c_str()) != 0) ? 1 : 0;
-    }
-    int godCount = en[2] + en[3] + en[4] + en[5] + en[6];
-    if (godCount >= n) {
-        lock_guard<recursive_mutex> lk(g_gmx);
-        GRoom* r = game_room_of(gid);
-        if (r) game_log(*r, "神职共 " + to_string(godCount) + " 个，已达到或超过人数 " + to_string(n) + "，至少要留 1 个狼人，请减少神职或加 AI");
-        return;
-    }
-    int wolfCount = n - godCount;  // 剩余玩家全部作为狼人，不设平民
-    vector<int> order;
-    for (int i = 0; i < n; i++) order.push_back(i);
-    for (int i = n - 1; i > 0; i--) { int j = rand() % (i + 1); int t = order[i]; order[i] = order[j]; order[j] = t; }
-    vector<int> roles(n, GR_WOLF);  // 默认全狼，神职覆盖前 godCount 个位置
-    int p = 0;
-    if (en[2]) roles[order[p++]] = GR_SEER;
-    if (en[3]) roles[order[p++]] = GR_WITCH;
-    if (en[4]) roles[order[p++]] = WR_HUNTER;
-    if (en[5]) roles[order[p++]] = WR_GUARD;
-    if (en[6]) roles[order[p++]] = WR_IDIOT;
-    if (en[1]) {  // 狼王：在剩余狼位中随机 1 个
-        vector<int> wpos;
-        for (int i = p; i < n; i++) wpos.push_back(order[i]);
-        if (!wpos.empty()) roles[wpos[rand() % wpos.size()]] = WR_WOLFKING;
-    }
-    string godNames;
-    if (en[2]) godNames += "预言家 ";
-    if (en[3]) godNames += "女巫 ";
-    if (en[4]) godNames += "猎人 ";
-    if (en[5]) godNames += "守卫 ";
-    if (en[6]) godNames += "白痴 ";
-    if (godNames.empty()) godNames = "无";
-    {
-        lock_guard<recursive_mutex> lk(g_gmx);
-        GRoom* r = game_room_of(gid);
-        if (!r || r->started) return;
-        r->roles = roles;
+        vector<int> deck;
+        auto add_role = [&](int role, int cnt) { for (int i = 0; i < cnt; i++) deck.push_back(role); };
+        add_role(GR_WOLF, board.wolf);
+        add_role(WR_WOLFKING, board.wk);
+        add_role(WR_WOLFWHITE, board.wwhite);
+        add_role(GR_SEER, board.seer);
+        add_role(GR_WITCH, board.witch);
+        add_role(WR_HUNTER, board.hunter);
+        add_role(WR_GUARD, board.guard);
+        add_role(WR_IDIOT, board.idiot);
+        add_role(WR_KNIGHT, board.knight);
+        add_role(WR_CUPID, board.cupid);
+        add_role(GR_CIVIL, board.civil);
+        for (int i = (int)deck.size() - 1; i > 0; i--) { int j = rand() % (i + 1); int t = deck[i]; deck[i] = deck[j]; deck[j] = t; }
+
+        r->roles = deck;
         r->started = true;
+        r->phase = GP_NIGHT;
         r->round = 0;
         r->turn = 0;
         r->heal_left = 1; r->poison_left = 1;
         r->seer_seen.clear();
         r->wolf_kill = -1; r->wolf_saved = 0; r->witch_poison = -1;
         r->idiot_revealed = 0;
+        r->knight_used = 0; r->white_used = 0;
+        r->lovers = { -1, -1 }; r->cupid_pick.clear();
+        r->ready_nicks.clear();
         r->shot_queue.clear(); r->shot_done.clear(); r->shot_context = 0; r->shot_deadline = 0;
         for (auto& q : r->ps) { q.alive = true; q.votes = 0; q.voted = false; q.say.clear(); }
-        game_log(*r, "狼人杀开局：" + to_string(n) + " 人，" + to_string(wolfCount) +
-                  " 狼（含" + string(en[1] ? "狼王" : "普通狼") + "），神职：" + godNames + "，不设平民。");
+        game_log(*r, "狼人杀开局：" + to_string(n) + " 人，板子：" + r->wolf_board);
         for (int i = 0; i < n; i++) {
-            string tip = "本局你的身份是【" + string(wolf_role_name(r->roles[i])) + "】。" +
-                         (wolf_is_wolf(r->roles[i]) ? "夜晚和队友一起刀人，白天伪装成好人。" : "白天发言投票，找出所有狼人。");
-            if (r->roles[i] == WR_WOLFKING) tip += "\n你是狼王：被放逐或被刀出局时可开枪带走一人（被女巫毒死不能开枪）。";
-            if (r->roles[i] == WR_HUNTER) tip += "\n你是猎人：被放逐或被刀出局时可开枪带走一人（被女巫毒死不能开枪）。";
-            if (r->roles[i] == WR_GUARD) tip += "\n你是守卫：每晚守护一人（可守自己），被守护者当夜不会被狼刀死。";
-            if (r->roles[i] == WR_IDIOT) tip += "\n你是白痴：被放逐时翻牌免死，但从此失去投票权。";
+            string tip = "本局你的身份是【" + string(wolf_role_name(r->roles[i])) + "】。" + wolf_role_tip(r->roles[i]);
             game_priv(*r, i, "你的身份：" + string(wolf_role_name(r->roles[i])), tip);
         }
         game_state(*r);
@@ -817,7 +1004,9 @@ void wolf_settle(int gid) {
             r->ps[best].alive = false;
             game_log(*r, r->ps[best].nick + " 被放逐，身份是【" + wolf_role_name(r->roles[best]) + "】");
             if (wolf_end_check(*r)) { game_state(*r); return; }
-            if (wolf_on_death_locked(*r, best, 2)) {
+            wolf_on_death_locked(*r, best, 2);
+            wolf_lover_chain_locked(*r, best);
+            if (!r->shot_queue.empty()) {
                 need_shoot = true;
                 r->shot_context = 1;
                 r->shot_deadline = time(0) + 30; r->turn_at = time(0);
@@ -832,6 +1021,71 @@ void wolf_settle(int gid) {
     for (int s : ai_shoot) thread([=]() { wolf_ai_shoot(gid, s); }).detach();
     if (need_shoot) return;  // 等开枪回调 wolf_settle_finish
     if (next) wolf_settle_finish(gid);
+}
+
+// 骑士白天决斗：对方是狼则狼死，是好人则骑士死；每局一次
+void wolf_duel(int gid, int idx, int target) {
+    bool advance = false, over = false;
+    {
+        lock_guard<recursive_mutex> lk(g_gmx);
+        GRoom* r = game_room_of(gid);
+        if (!r || r->phase != GP_SPEAK) return;
+        if (idx < 0 || idx >= (int)r->ps.size() || !r->ps[idx].alive) return;
+        if (r->roles[idx] != WR_KNIGHT || r->knight_used) return;
+        if (target < 0 || target >= (int)r->ps.size() || target == idx || !r->ps[target].alive) return;
+        r->knight_used = 1;
+        bool target_wolf = wolf_is_wolf(r->roles[target]);
+        int dead = target_wolf ? target : idx;
+        r->ps[dead].alive = false;
+        if (target_wolf)
+            game_log(*r, r->ps[idx].nick + "（骑士）发动决斗，" + r->ps[target].nick + " 是狼人，被处决");
+        else
+            game_log(*r, r->ps[idx].nick + "（骑士）决斗失败，" + r->ps[target].nick + " 是好人，骑士出局");
+        wolf_lover_chain_locked(*r, dead);
+        if (wolf_end_check(*r)) { over = true; game_state(*r); }
+        else {
+            if (r->turn >= 0 && r->turn < (int)r->ps.size() && !r->ps[r->turn].alive) advance = true;
+            game_state(*r);
+        }
+    }
+    if (over) return;
+    if (advance) uc_next(gid);
+}
+
+// 白狼王白天自爆：立即出局并带走一名玩家，随后进入夜晚（被带走的猎人/狼王可先开枪）
+void wolf_explode(int gid, int idx, int target) {
+    bool need_shoot = false, to_night = false;
+    vector<int> ai_shoot;
+    {
+        lock_guard<recursive_mutex> lk(g_gmx);
+        GRoom* r = game_room_of(gid);
+        if (!r || r->phase != GP_SPEAK) return;
+        if (idx < 0 || idx >= (int)r->ps.size() || !r->ps[idx].alive) return;
+        if (r->roles[idx] != WR_WOLFWHITE || r->white_used) return;
+        if (target < 0 || target >= (int)r->ps.size() || target == idx || !r->ps[target].alive) return;
+        r->white_used = 1;
+        r->ps[idx].alive = false;
+        r->ps[target].alive = false;
+        game_log(*r, r->ps[idx].nick + "（白狼王）自爆，带走了 " + r->ps[target].nick +
+                 "（身份【" + wolf_role_name(r->roles[target]) + "】），直接进入夜晚");
+        wolf_on_death_locked(*r, target, 3);  // 被带走者若为猎人/狼王可开枪
+        wolf_lover_chain_locked(*r, idx);
+        wolf_lover_chain_locked(*r, target);
+        if (wolf_end_check(*r)) { game_state(*r); return; }
+        if (!r->shot_queue.empty()) {
+            need_shoot = true;
+            r->shot_context = 2;
+            r->shot_deadline = time(0) + 30; r->turn_at = time(0);
+            game_state(*r);
+            for (int s : r->shot_queue) if (r->ps[s].is_ai) ai_shoot.push_back(s);
+        } else {
+            to_night = true;
+            game_state(*r);
+        }
+    }
+    for (int s : ai_shoot) thread([=]() { wolf_ai_shoot(gid, s); }).detach();
+    if (need_shoot) return;
+    if (to_night) wolf_night(gid);
 }
 
 // 夜晚卡住时（有人不点）由 game_tick 强制推进：AI 或未动作的人一律放弃/随机
@@ -859,23 +1113,36 @@ static void murder_send_cards(GRoom& r) {
     }
 }
 
-void murder_start(int gid) {
+// 剧本杀随机场景 / 题材池，每局抽一组，避免地名剧情雷同
+static const char* g_murder_scenes[] = {
+    "暴雨封山的山庄古宅", "深夜靠岸的豪华游轮", "大雪封路的山间温泉旅馆", "孤立无人的海岛别墅",
+    "打烊后的老城区酒馆", "老宅四合院里的寿宴", "午夜的火车站候车室", "正在布展的私人美术馆",
+    "渔港边的冷藏仓库", "放假后的大学宿舍楼", "山中寺庙的客厢", "围着火炉的林间木屋"
+};
+static const char* g_murder_genres[] = {
+    "密室毒杀", "反锁房间里的命案", "遗产纠纷引发的行凶", "失窃名画背后的谋杀", "雨夜意外伪装成的他杀",
+    "宴席上的突发命案", "旧怨未了的复仇", "多人各怀秘密的局"
+};
+
+static void murder_generate(int gid) {
     int n = 0;
     {
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
-        if (!r || r->started) return;
+        if (!r) return;
         n = (int)r->ps.size();
-        if (n < 3) { game_log(*r, "剧本杀至少 3 人，现在 " + to_string(n) + " 个，点「加 AI」补人"); return; }
-        game_log(*r, "AI 正在写这一本……");
     }
+    const char* scene = g_murder_scenes[rand() % (sizeof(g_murder_scenes) / sizeof(g_murder_scenes[0]))];
+    const char* genre = g_murder_genres[rand() % (sizeof(g_murder_genres) / sizeof(g_murder_genres[0]))];
     string sys = "你是剧本杀作者。写一个封闭空间里的凶案剧本，严格按下面 5 类行输出，不要任何多余说明、不要 Markdown、不要编号：\n"
                  "标题：<10字以内>\n"
                  "背景：<50字以内>\n"
                  "角色：<姓名>|<一句话身份>|<这个角色隐藏的秘密，25字以内>\n"
                  "凶手：<凶手姓名，必须出现在角色里>\n"
                  "线索：<线索1>|<线索2>|<线索3>|<线索4>|<线索5>\n"
-                 "角色行要写满指定人数，每人一行。";
+                 "角色行要写满指定人数，每人一行。\n"
+                 "本次场景：" + string(scene) + "，案件类型：" + genre + "。\n"
+                 "要求：人物姓名、职业、秘密都要新鲜具体，避免管家/医生/记者这类泛称堆砌，不要重复常见侦探套路；角色名彼此不同。";
     string usr = "人数 " + to_string(n) + "。写 " + to_string(n) + " 个角色，其中恰好 1 个是凶手。全部用简体中文。";
     string raw = game_ai(sys, usr, 900);
 
@@ -893,6 +1160,10 @@ void murder_start(int gid) {
         }
         for (size_t i = 0; i < lines.size(); i++) {
             string L = lines[i];
+            // 去掉开头的 Markdown / 序号前缀，如 "1. " "2、" "3）"
+            size_t s = 0;
+            while (s < L.size() && (isdigit((unsigned char)L[s]) || L[s] == ' ' || L[s] == '.' || L[s] == '、' || L[s] == '．' || L[s] == ')' || L[s] == '）')) s++;
+            if (s < L.size()) L = L.substr(s);
             size_t c = L.find('：');
             if (c == string::npos || c > 8) c = L.find(':');
             if (c == string::npos || c > 8) continue;
@@ -916,22 +1187,32 @@ void murder_start(int gid) {
             }
         }
     }
-    if (title.empty()) title = "雨夜山庄";
-    if (story.empty()) story = "暴雨封山，山庄里的主人死在了书房，所有人都有不在场证明。";
+    if (title.empty()) title = string(scene) + "命案";
+    if (story.empty()) story = string(scene) + "发生了一起" + string(genre) + "，在场每个人都有自己的秘密和说辞。";
     if ((int)rname.size() < n) {
-        const char* fb_name[] = { "管家", "医生", "记者", "学生", "商人", "画家", "司机", "厨师" };
+        const char* fb_name[] = { "管家", "医生", "记者", "学生", "商人", "画家", "司机", "厨师",
+                                 "秘书", "古董商", "旅行作家", "调酒师", "养犬人", "门卫", "远房亲戚" };
         const char* fb_desc[] = {
             "山庄管家|在这干了二十年，最近被主人扣了工钱|你在账本上动过手脚",
             "家庭医生|主人的私人医生，每周来一次|主人知道了你的一件旧事",
-            "外派记者|来采访山庄的传闻|你其实是为了一封匿名信而来",
+            "外派记者|来采访这里的传闻|你其实是为了一封匿名信而来",
             "借宿的学生|暴雨把你们困在了这里|你偷看过主人的抽屉",
             "来访的商人|和主人有一笔没谈成的生意|你带了不该带的东西",
-            "常驻画家|给山庄画壁画|你半夜去过书房",
-            "开车的老司机|送主人上山十年|你知道主人的秘密通道",
-            "掌勺厨师|负责今晚的宴席|你的汤里少了一味药"
+            "常驻画家|给宅子画壁画|你半夜去过案发房间",
+            "开车的老司机|送主人上山十年|你知道一条秘密通道",
+            "掌勺厨师|负责今晚的宴席|你的汤里少了一味药",
+            "随身秘书|替主人打理信件往来|你删过一封关键邮件",
+            "古董商|前来收购一件旧物|你和死者在估价上有争执",
+            "旅行作家|沿路采风住店|你认出了死者的旧身份",
+            "调酒师|在后厨调配今晚的酒|你调换过两只杯子",
+            "养犬人|负责照看宅子的狗|你案发前后听到过动静",
+            "门卫|守着大门进出|你隐瞒了自己见过的访客",
+            "远房亲戚|分遗产而来|你不满遗嘱里的安排"
         };
+        const int fb_cnt = (int)(sizeof(fb_name) / sizeof(fb_name[0]));
+        int off = rand() % fb_cnt;
         while ((int)rname.size() < n) {
-            int k = (int)rname.size() % 8;
+            int k = (off + (int)rname.size()) % fb_cnt;
             vector<string> f;
             string s = fb_desc[k], cur3;
             for (size_t i = 0; i < s.size(); i++) {
@@ -966,7 +1247,8 @@ void murder_start(int gid) {
     {
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
-        if (!r || r->started) return;
+        if (!r) { return; }
+        if (r->started) { r->m_starting = false; return; }
         r->m_title = game_clean(title, 40);
         r->m_story = game_clean(story, 120);
         r->m_rname = rname;
@@ -981,6 +1263,7 @@ void murder_start(int gid) {
         r->round = 1;
         r->turn = 0;
         r->turn_at = time(0);
+        r->m_starting = false;
         for (auto& q : r->ps) { q.alive = true; q.votes = 0; q.voted = false; q.say.clear(); q.word = ""; }
         game_log(*r, "《" + r->m_title + "》开本了：" + r->m_story);
         game_log(*r, "第一幕：每人用一句话介绍自己的角色，别把秘密全说了。");
@@ -988,6 +1271,17 @@ void murder_start(int gid) {
         game_state(*r);
     }
     uc_next(gid);
+}
+
+void murder_start(int gid) {
+    lock_guard<recursive_mutex> lk(g_gmx);
+    GRoom* r = game_room_of(gid);
+    if (!r || r->started || r->m_starting) return;
+    int n = (int)r->ps.size();
+    if (n < 3) { game_log(*r, "剧本杀至少 3 人，现在 " + to_string(n) + " 个，点「加 AI」补人"); return; }
+    r->m_starting = true;
+    game_log(*r, "AI 正在写这一本……");
+    thread([gid]() { murder_generate(gid); }).detach();
 }
 
 void murder_settle(int gid) {

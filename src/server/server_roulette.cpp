@@ -11,6 +11,33 @@
 static void rt_schedule_ai(int gid, int idx);
 void rt_do_action(int gid, int idx, const string& action);
 
+// 客户端开枪过场（转枪+闪光+结果字幕）与道具过场的保守服务端锁时长，
+// 必须 >= 客户端动画时长，确保“动画没播完 AI 不会行动、真人也不能连点”。
+static const DWORD RT_SHOT_ANIM_MS = 1700;
+static const DWORD RT_ITEM_ANIM_MS = 1150;
+
+static bool rt_anim_locked(const GRoom& r) {
+    return (LONG)(GetTickCount() - r.rt_anim_until) < 0;
+}
+static void rt_lock_anim(GRoom& r, DWORD ms) {
+    r.rt_anim_until = GetTickCount() + ms;
+}
+// AI 工作线程在不持锁状态下等待过场结束；房间失效/换人返回 false。
+static bool rt_wait_anim(int gid, int idx, DWORD maxWaitMs) {
+    DWORD start = GetTickCount();
+    for (;;) {
+        {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            GRoom* r = game_room_of(gid);
+            if (!r || r->phase != GP_RT || r->turn != idx ||
+                idx < 0 || idx >= (int)r->ps.size() || !r->ps[idx].alive) return false;
+            if (!rt_anim_locked(*r)) return true;
+        }
+        if (GetTickCount() - start > maxWaitMs) return true;  // 兜底，避免异常卡死 AI
+        Sleep(50);
+    }
+}
+
 void rt_broadcast(GRoom& r) {
     string out = LC_TAG_RT_STATE + to_string(r.id) + "|" + to_string(r.phase) + "|"
                + to_string(r.turn) + "|" + to_string(r.round) + "|"
@@ -142,12 +169,26 @@ static bool rt_has_item(GRoom& r, int idx, int id) {
     return false;
 }
 
+// AI 选攻击/道具目标：优先真人玩家（保证对局交互，避免多人局 AI 互打、无视真人），
+// 真人中选血量最低者；没有存活真人时才在 AI 之间选残血目标。
+static int rt_pick_ai_target(GRoom& r, int idx) {
+    int human = -1, humanBest = 99;
+    int ai = -1, aiBest = 99;
+    for (size_t i = 0; i < r.ps.size(); i++) {
+        if ((int)i == idx || !r.ps[i].alive) continue;
+        int h = (i < r.rt_hp.size()) ? r.rt_hp[i] : 4;
+        if (!r.ps[i].is_ai) { if (h < humanBest) { humanBest = h; human = (int)i; } }
+        else { if (h < aiBest) { aiBest = h; ai = (int)i; } }
+    }
+    return human >= 0 ? human : ai;
+}
+
 // AI 开枪前的道具使用：优先回血、看清膛位、化解已知实弹、控制对手。道具不占回合。
 static void rt_ai_use_items(GRoom& r, int idx) {
     if (idx < 0 || idx >= (int)r.ps.size()) return;
     int myhp = (idx < (int)r.rt_hp.size()) ? r.rt_hp[idx] : 4;
-    int opp = -1;
-    for (size_t i = 0; i < r.ps.size(); i++) if ((int)i != idx && r.ps[i].alive) { opp = (int)i; break; }
+    int opp = rt_pick_ai_target(r, idx);
+    int opphp = (opp >= 0 && opp < (int)r.rt_hp.size()) ? r.rt_hp[opp] : 4;
     int shells = (int)r.rt_shells.size() - r.rt_pos;
     if (myhp < 4 && rt_has_item(r, idx, 3)) rt_do_item(r.id, idx, 3);            // 香烟：先把血抬起来
     if (rt_has_item(r, idx, 1)) rt_do_item(r.id, idx, 1);                        // 放大镜：看清当前膛位
@@ -169,28 +210,22 @@ static string rt_ai_easy(GRoom& r, int idx) {
     int tot = live + blank;
     double p = tot > 0 ? (double)live / tot : 0.5;
     int myhp = (idx < (int)r.rt_hp.size()) ? r.rt_hp[idx] : 4;
-    int opp = -1, opphp = 4, best = 99;
-    for (size_t i = 0; i < r.ps.size(); i++) {
-        if ((int)i == idx || !r.ps[i].alive) continue;
-        int h = (i < r.rt_hp.size()) ? r.rt_hp[i] : 4;
-        if (h < best) { best = h; opp = (int)i; opphp = h; }
-    }
+    int opp = rt_pick_ai_target(r, idx);
+    int opphp = (opp >= 0 && opp < (int)r.rt_hp.size()) ? r.rt_hp[opp] : 4;
     int known = rt_known_current(r, idx);
     bool saw_ready = (r.rt_sawed == idx);                 // 已锯枪管：下一发实弹双倍，优先打对手
     bool shoot_self;
     if (known == 1) shoot_self = false;                 // 已知实弹：绝不朝自己
     else if (known == 0) shoot_self = true;             // 已知空包：朝自己赌继续行动
     else if (saw_ready) shoot_self = false;              // 双倍在手：优先把这一发打到对手身上
-    else if (opphp <= 1) shoot_self = false;            // 对手濒死：优先集火收掉
-    else if (myhp <= 1) shoot_self = (p <= 0.18);       // 残血：极保守，只在很安全时才朝自己
-    else if (myhp == 2) shoot_self = (p <= 0.32);       // 偏低：空包占优才赌自己
-    else if (p >= 0.55) shoot_self = false;             // 实弹偏多：打对手
-    else if (p <= 0.28) shoot_self = true;             // 空包偏多：朝自己
-    else shoot_self = (myhp > opphp);                   // 均势：血量占优才敢赌自己
+    else if (opp >= 0 && opphp <= 1) shoot_self = false; // 对手濒死：优先集火收掉
+    else if (myhp <= 1) shoot_self = (p <= 0.12);       // 残血：极保守，只有空包占绝对多数才赌自己
+    else if (p >= 0.50) shoot_self = false;             // 实弹偏多：打对手（阈值由 .55 下调，更主动攻击）
+    else if (p <= 0.20) shoot_self = true;              // 空包明显占优：才朝自己
+    else shoot_self = (myhp >= opphp + 2 && p < 0.42);  // 中间区默认打对手；仅血量大幅领先且空包略多时赌自己
     if (!shoot_self && opp >= 0 && opphp <= 2 && rt_has_item(r, idx, 5))
         rt_do_item(r.id, idx, 5);                       // 打残血对手前先锯枪管，双倍伤害
-    int roll = rand() % 100;
-    if (roll < 6) shoot_self = true;                    // 保留少量随机失误
+    if (rand() % 100 < 3) shoot_self = true;            // 保留少量随机失误（由 6% 下调）
     if (shoot_self || opp < 0) return "self";
     return "enemy:" + to_string(opp);
 }
@@ -214,6 +249,7 @@ static string rt_items_desc(const vector<int>& inv) {
 static string rt_ai_hard(int gid, int idx) {
     string state;
     vector<int> alive_seats;
+    int prefer_human = -1;
     {
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
@@ -221,6 +257,7 @@ static string rt_ai_hard(int gid, int idx) {
         int live = 0, blank = 0;
         for (int i = r->rt_pos; i < (int)r->rt_shells.size(); i++) { if (r->rt_shells[i]) live++; else blank++; }
         rt_ai_use_items(*r, idx);  // 云端决策前先做安全的道具预用（回血/看膛/控场）
+        prefer_human = rt_pick_ai_target(*r, idx);  // 多人局优先真人
         int myhp = idx < (int)r->rt_hp.size() ? r->rt_hp[idx] : 4;
         state = "你的座位号(从0开始)=" + to_string(idx) + "，你的HP=" + to_string(myhp) + "。\n";
         state += "你持有道具：" + rt_items_desc(r->ps[idx].rt_items) + "。\n";
@@ -232,13 +269,17 @@ static string rt_ai_hard(int gid, int idx) {
         state += "存活玩家：\n";
         for (size_t i = 0; i < r->ps.size(); i++) if (r->ps[i].alive) {
             alive_seats.push_back((int)i);
-            state += "  座位" + to_string(i) + " " + r->ps[i].nick + " HP=" + to_string(i < r->rt_hp.size() ? r->rt_hp[i] : 4)
+            state += "  座位" + to_string(i) + " " + r->ps[i].nick
+                   + (r->ps[i].is_ai ? "（AI 机器人）" : "（真人玩家）")
+                   + " HP=" + to_string(i < r->rt_hp.size() ? r->rt_hp[i] : 4)
                    + " 道具[" + rt_items_desc(r->ps[i].rt_items) + "]" + ((int)i == idx ? "（你）" : "") + "\n";
         }
     }
     string sys = "你是恶魔轮盘赌里的困难 AI 玩家，决策要稳健且有攻击性。规则：枪膛随机装实弹/空包、顺序未知，只知道剩余数量；"
         "朝自己开枪若为空包可继续行动，若为实弹掉1血并换边；朝对手开枪若为实弹对手掉1血，无论空实都换边；"
         "每人 4 点生命，血量归零淘汰，最后存活者胜。"
+        "攻击优先级：场上有真人玩家时，必须优先朝真人玩家开枪（除非你已知当前膛位是空包，或空包占绝对多数需要朝自己续动），"
+        "不要把火力浪费在其他 AI 机器人身上，也不要反复朝自己开枪。"
         "策略提示：残血不要轻易朝自己；实弹偏多时优先打对手；已知当前是实弹绝不朝自己，已知空包可朝自己继续行动；"
         "对手残血时优先集火；若已锯短枪管（双倍伤害），优先把这一发打到对手身上；你血量落后于对手时不要盲目赌自己。"
         "只输出一个动作，不要解释、不要引号：朝自己输出 self；朝某对手输出 enemy:座位号（例如 enemy:1）。";
@@ -256,7 +297,12 @@ static string rt_ai_hard(int gid, int idx) {
                 int v = atoi(num.c_str());
                 bool ok = (v != idx);
                 for (int s : alive_seats) if (s == v) { ok = true; break; }
-                if (ok) return "enemy:" + num;
+                if (ok) {
+                    // 多人局：模型若选了其他 AI，改判为优先真人目标（2 人局目标本来就唯一，不受影响）
+                    if (prefer_human >= 0 && prefer_human != idx && v != prefer_human)
+                        return "enemy:" + to_string(prefer_human);
+                    return "enemy:" + num;
+                }
             }
         }
     }
@@ -275,7 +321,16 @@ static void rt_schedule_ai(int gid, int idx) {
         level = r->ps[idx].ai_level;
     }
     thread([gid, idx, level]() {
-        Sleep(level == 1 ? 600 : 850);
+        // 1) 等上一段开枪/道具过场播完，避免 AI 抢跑
+        if (!rt_wait_anim(gid, idx, 4000)) {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            GRoom* r0 = game_room_of(gid);
+            if (r0 && r0->rt_busy == idx) r0->rt_busy = -1;
+            return;
+        }
+        // 2) 伪思考时间：简单 AI 短一些，困难 AI 更久（云端决策耗时另计）
+        DWORD thinkMs = (level == 1) ? (1300 + rand() % 1400) : (800 + rand() % 900);
+        Sleep(thinkMs);
         string act;
         if (level == 1) {
             act = rt_ai_hard(gid, idx);
@@ -289,12 +344,21 @@ static void rt_schedule_ai(int gid, int idx) {
             GRoom* r = game_room_of(gid);
             if (r) { rt_ai_use_items(*r, idx); act = rt_ai_easy(*r, idx); }
         }
+        // 3) AI 预用道具的过场也要播完，再开枪
+        rt_wait_anim(gid, idx, 4000);
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
         if (r) {
             r->rt_busy = -1;
-            if (r->phase == GP_RT && r->turn == idx && idx < (int)r->ps.size() && r->ps[idx].alive && !act.empty())
+            if (r->phase == GP_RT && r->turn == idx && idx < (int)r->ps.size() && r->ps[idx].alive && !act.empty()) {
+                string desc = "朝自己开枪";
+                if (act.rfind("enemy:", 0) == 0) {
+                    int tv = atoi(act.c_str() + 6);
+                    if (tv >= 0 && tv < (int)r->ps.size()) desc = "朝「" + r->ps[tv].nick + "」开枪";
+                }
+                game_log(*r, "AI「" + r->ps[idx].nick + "」决策：" + desc);
                 rt_do_action(gid, idx, act);
+            }
         }
     }).detach();
 }
@@ -331,6 +395,10 @@ void rt_do_action(int gid, int idx, const string& action) {
         send_msg(r->ps[idx].sock, "[RT_PRIV]请先在对局中手写签署生死状，再开枪");
         return;
     }
+    if (!r->ps[idx].is_ai && rt_anim_locked(*r)) {
+        send_msg(r->ps[idx].sock, "[RT_PRIV]开枪动画播放中，请稍候…");
+        return;
+    }
     if (action.empty()) return;
     int target = -1;
     if (action.rfind("enemy:", 0) == 0) {
@@ -344,6 +412,7 @@ void rt_do_action(int gid, int idx, const string& action) {
         return;
     }
     if (r->rt_pos >= (int)r->rt_shells.size()) rt_reload(*r);
+    rt_lock_anim(*r, RT_SHOT_ANIM_MS);   // 锁到客户端开枪过场播完，AI 调度会等待此时间
     int shell = r->rt_shells[r->rt_pos++];
     if (shell) { if (r->rt_live > 0) r->rt_live--; } else { if (r->rt_blank > 0) r->rt_blank--; }  // 开枪消耗一发，实时递减剩余实/空计数
     rt_reveal_shift(*r);  // 膛位前移，私密揭示的槽位序号同步 -1
@@ -415,6 +484,10 @@ void rt_do_item(int gid, int idx, int id) {
     }
     if (!r->ps[idx].is_ai && !r->ps[idx].rt_signed) {  // 未签真人禁止使用道具
         send_msg(r->ps[idx].sock, "[RT_PRIV]请先签署生死状，再使用道具");
+        return;
+    }
+    if (!r->ps[idx].is_ai && rt_anim_locked(*r)) {
+        send_msg(r->ps[idx].sock, "[RT_PRIV]道具动画播放中，请稍候…");
         return;
     }
     if (id < 1 || id > 9) return;
@@ -514,6 +587,7 @@ void rt_do_item(int gid, int idx, int id) {
         game_log(*r, me + " 使用一次性手机查到枪膛第 " + to_string(slot) + " 发（结果仅本人可见）");
     }
     if (id != 4 && id != 6) rt_broadcast_itemfx(*r, idx, id, -1);
+    rt_lock_anim(*r, RT_ITEM_ANIM_MS);   // 道具过场锁（id=6 递归调用会再刷一次）
     if (r->rt_pos >= (int)r->rt_shells.size()) rt_reload(*r);  // 啤酒退掉最后一发后弹仓为空，立即装填
     rt_broadcast(*r);
     rt_send_items(gid, idx);
@@ -525,7 +599,7 @@ void rt_start(int gid) {
     if (!r || r->type != GT_ROULETTE) return;
     int humans = 0;
     for (size_t i = 0; i < r->ps.size(); i++) if (!r->ps[i].is_ai) humans++;
-    if (r->ps.size() != 2) { send_msg(r->ps[0].sock, "[GAME_ERR]恶魔轮盘赌为两人对决，需要恰好 2 名玩家（可加 1 个人机）"); return; }
+    if (r->ps.size() != 2 && r->ps.size() != 4) { send_msg(r->ps[0].sock, "[GAME_ERR]恶魔轮盘赌需要 2 或 4 名玩家（可加人机补位）"); return; }
     if (humans < 1) { send_msg(r->ps[0].sock, "[GAME_ERR]至少要有 1 名真人玩家"); return; }
     // 先开局后签：不再强制开局前签名；未签真人在对局内由 rt_do_action/rt_do_item 拦截
     r->started = true; r->phase = GP_RT; r->round = 0; r->turn = -1; r->turn_at = time(0);
@@ -536,7 +610,7 @@ void rt_start(int gid) {
     for (size_t i = 0; i < r->ps.size(); i++) { r->ps[i].rt_items.clear(); r->ps[i].rt_signed = false; }  // 清空道具与签名，首次 rt_reload 按装填回合补给
     r->rt_sign_data.clear();  // 清空上一局手写生死状笔迹
     rt_reload(*r);  // 开局首次装填：内部给所有存活真人各发 2 件（第一回合）
-    game_log(*r, "★ 恶魔轮盘赌开始！每人 4 点血；每次实弹打完重新装填（一回合）时，双方各随机获得 2 件道具（库存上限 8）；请所有真人玩家手写签署生死状，全部签署后正式开始行动 ★");
+    game_log(*r, "★ 恶魔轮盘赌开始！每人 4 点血；每次实弹打完重新装填（一回合）时，存活者各随机获得 2 件道具（库存上限 8）；请所有真人玩家手写签署生死状，全部签署后正式开始行动 ★");
     rt_broadcast(*r);
     for (size_t i = 0; i < r->ps.size(); i++) if (!r->ps[i].is_ai) rt_send_items(r->id, (int)i);
     // 待签阶段不设先手、不调度 AI；全部真人签齐后由 [RT_SIGN] 调 rt_begin_action
@@ -556,9 +630,13 @@ void rt_tick(int gid) {
     if (turn < 0) return;
     if (isai && busy == -1 && idle >= 2) rt_schedule_ai(gid, turn);
     else if (!isai && idle >= 30) {
-        bool unsigned_human = false;
-        { lock_guard<recursive_mutex> lk(g_gmx); GRoom* r = game_room_of(gid); if (r && turn >= 0 && turn < (int)r->ps.size() && !r->ps[turn].is_ai && !r->ps[turn].rt_signed) unsigned_human = true; }
+        bool unsigned_human = false, anim_busy = false;
+        { lock_guard<recursive_mutex> lk(g_gmx); GRoom* r = game_room_of(gid);
+          if (r && turn >= 0 && turn < (int)r->ps.size() && !r->ps[turn].is_ai && !r->ps[turn].rt_signed) unsigned_human = true;
+          if (r) anim_busy = rt_anim_locked(*r);
+        }
         if (unsigned_human) return;  // 等待真人手写签署生死状，不被简单 AI 代打
+        if (anim_busy) return;      // 上一段过场未播完，本秒不超时，下一秒再判
         string act;
         { lock_guard<recursive_mutex> lk(g_gmx); GRoom* r = game_room_of(gid); if (r) act = rt_ai_easy(*r, turn); }
         if (!act.empty()) rt_do_action(gid, turn, act);

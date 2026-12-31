@@ -25,6 +25,7 @@ using namespace std;
 #define GP_OVER  3
 #define GP_NIGHT 4
 #define GP_RT    5   // 恶魔轮盘赌进行中
+#define GP_READY 6   // 狼人杀：房主已发起开局，等待全员确认
 
 // 角色（狼人杀 + 剧本杀共用一张表）
 #define GR_CIVIL    0
@@ -40,6 +41,7 @@ using namespace std;
 #define WR_KNIGHT   7
 #define WR_CUPID    8
 #define WR_WOLFKING 9
+#define WR_WOLFWHITE 10  // 白狼王：白天可自爆带走一人
 
 struct GPlayer {
     string nick;
@@ -83,12 +85,21 @@ struct GRoom {
     vector<string> m_clues;         // 剧本杀：线索
     int m_criminal;                 // 剧本杀：凶手下标
     int clue_stage;                 // 剧本杀：已发布的线索数
+    bool m_starting = false;        // 剧本杀：AI 正在写本（防重复开局 / 阻塞连接线程）
     int wstage;                     // 狼人杀夜晚：0 等狼人，1 等神职
     int idiot_revealed;             // 白痴是否已翻牌（翻牌免死但失去投票权）
     vector<int> shot_queue;         // 待开枪的出局者下标（猎人/狼王）
     set<int> shot_done;             // 已进入开枪流程的人，防重复
-    int shot_context;               // 开枪完成后续跑：0=夜间天亮，1=白天放逐
+    int shot_context;               // 开枪完成后续跑：0=夜间天亮，1=白天放逐，2=白狼王自爆后入夜
     time_t shot_deadline;           // 开枪等待超时时间戳
+    // ===== 狼人杀 v9.0.7：确认门 / 板子 / 新角色 =====
+    string wolf_cfg;                // 房主提交的原始板子配置（12 字段）
+    string wolf_board;              // 广播用板子摘要（角色名+数量）
+    set<string> ready_nicks;        // GP_READY 阶段已确认的玩家昵称（AI 开局即确认）
+    vector<int> lovers;             // 丘比特情侣下标（2 个，-1=无）
+    int knight_used;                // 骑士本局是否已决斗
+    int white_used;                 // 白狼王本局是否已自爆
+    vector<int> cupid_pick;         // 丘比特首夜已选的两个目标
     // ===== 恶魔轮盘赌（GT_ROULETTE）=====
     vector<int> rt_hp;              // 与 ps 对齐的血量
     vector<int> rt_shells;          // 枪膛序列：1=实弹 0=空包
@@ -100,6 +111,7 @@ struct GRoom {
     int rt_sawed;                   // 手锯：下一发实弹双倍伤害的座位，-1=无
     vector<vector<pair<int,int>>> rt_reveal;  // 每个玩家私密揭示的膛位：(槽位序号1-based, 1=实弹/0=空包)，仅本人可见
     bool rt_action_started = false;  // 生死状是否全部签署、行动是否正式开始（待签阶段为 false：不设回合、不调度 AI）
+    DWORD rt_anim_until = 0;         // 开枪/道具过场动画锁截止 tick（GetTickCount），在此之前 AI 不得行动、真人操作被拒
     vector<pair<string,string>> rt_sign_data;  // 真人玩家手写生死状笔迹（nick -> 点序列编码），供对手查看
 };
 
@@ -138,6 +150,11 @@ void uc_next(int gid);
 void uc_settle(int gid);
 void uc_check_votes(int gid);
 void wolf_start(int gid, const string& cfg);
+void wolf_ready(int gid, int idx);
+void wolf_ready_cancel(int gid);
+void wolf_duel(int gid, int idx, int target);
+void wolf_explode(int gid, int idx, int target);
+void wolf_cupid_submit(int gid, int idx, int a, int b);
 void wolf_settle(int gid);
 void wolf_tick_force(int gid);
 void wolf_shot_timeout(int gid);

@@ -162,11 +162,12 @@ if (-not $SkipTests) {
 # 2) 资源（rc + ico 复制到 build，相对路径处理）
 Copy-Item (Join-Path $Res '*.rc') $Build -Force
 Copy-Item (Join-Path $Res '*.ico') $Build -Force
+Copy-Item (Join-Path $Res '*.manifest') $Build -Force
 Sync-RcVersion (Join-Path $Build 'LanChatClient.rc') $Version
 Sync-RcVersion (Join-Path $Build 'LanChatServer.rc') $Version
 Log "rc 版本同步为 $Version"
 
-$libs   = @('-lws2_32','-lshell32','-lcomctl32','-lgdi32','-lcomdlg32','-lwinhttp','-lversion','-lwinmm','-lgdiplus','-ldwmapi','-lole32','-luuid','-lmfuuid')
+$libs   = @('-lws2_32','-lshell32','-lcomctl32','-lgdi32','-lcomdlg32','-lwinhttp','-lversion','-lwinmm','-lgdiplus','-ldwmapi','-lole32','-luuid','-lmfuuid','-ladvapi32')
 $tagVer = 'v' + ($Version.Split('.')[0..2] -join '.')
 
 Push-Location $Build
