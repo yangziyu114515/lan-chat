@@ -25,6 +25,8 @@ if (-not (Test-Path $TestBuild)) { New-Item -ItemType Directory -Path $TestBuild
 
 # 测试独立目录：头文件副本与测试 exe 都不放共享 build\，避免污染 GBK 编译副本。
 Copy-Item (Join-Path $Root 'src\common\lc_util.h') (Join-Path $TestBuild 'lc_util.h') -Force
+Copy-Item (Join-Path $Root 'src\common\lc_update.h') (Join-Path $TestBuild 'lc_update.h') -Force
+Copy-Item (Join-Path $Root 'src\common\lc_wincompat.h') (Join-Path $TestBuild 'lc_wincompat.h') -Force
 
 Push-Location $TestBuild
 try {

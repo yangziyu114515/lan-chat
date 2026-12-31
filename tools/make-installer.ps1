@@ -4,9 +4,9 @@ LanChat 安装包构建脚本（NSIS 3.13）
   .\tools\make-installer.ps1            # 用 dist\ 现有 exe 打包
   .\tools\make-installer.ps1 -Build     # 先跑 build.ps1 再打包
 前提：
-  dist\client_v9.0.4.exe、dist\server_v9.0.4.exe 必须存在
+  dist\client_v9.0.7.exe、dist\server_v9.0.7.exe 必须存在
 输出：
-  dist\LanChat_v9.0.4_setup.exe
+  dist\LanChat_v9.0.7_setup.exe
 说明：
   * 安装到 %LOCALAPPDATA%\LanChat（当前用户，免管理员），注册表写 HKCU，
     因为程序把 client_config.ini 写在 exe 同目录，装 Program Files 会无写权限。
@@ -14,7 +14,7 @@ LanChat 安装包构建脚本（NSIS 3.13）
     避免出现「装完点运行找不到 client_vX.exe」的错位。
 #>
 [CmdletBinding()]
-param([switch]$Build, [string]$Version = '9.0.4')
+param([switch]$Build, [string]$Version = '9.0.7')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
