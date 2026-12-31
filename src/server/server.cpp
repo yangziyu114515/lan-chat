@@ -57,6 +57,8 @@ using namespace std;
 // ============ 配置与全局变量 ============
 #include "protocol.h"
 #include "server_internal.h"
+#include "lc_update.h"
+#include "lc_wincompat.h"
 
 pWinHttpOpen _WinHttpOpen = NULL;
 pWinHttpConnect _WinHttpConnect = NULL;
@@ -88,7 +90,7 @@ bool load_winhttp_srv() {
     _WinHttpQueryHeaders = (pWinHttpQueryHeaders)GetProcAddress(h, "WinHttpQueryHeaders");
     return _WinHttpOpen != NULL;
 }
-#define MY_VERSION "9.0.4"
+#define MY_VERSION "9.0.7"
 #define GITEE_OWNER "yangziyu114515"
 #define GITEE_REPO  "lan-chat"
 #define WM_UPDATE_FOUND (WM_USER + 500)
@@ -1774,9 +1776,12 @@ void game_state(GRoom& r) {
     for (int si : r.shot_queue) {
         if (si >= 0 && si < (int)r.ps.size() && !r.ps[si].is_ai) { shot_for = r.ps[si].nick; break; }
     }
+    string ready_nicks;
+    for (const auto& rn : r.ready_nicks) { if (!ready_nicks.empty()) ready_nicks += ";"; ready_nicks += rn; }
     string out = LC_TAG_GAME_ROOM + to_string(r.id) + "|" + to_string(r.type) + "|" + to_string(r.phase) + "|"
                + to_string(r.round) + "|" + to_string(r.turn) + "|" + to_string(r.max_players) + "|"
-               + r.owner + "|" + (r.started ? "1" : "0") + "|" + shot_for + "|";
+               + r.owner + "|" + (r.started ? "1" : "0") + "|" + shot_for + "|"
+               + r.wolf_board + "|" + ready_nicks + "|";
     for (size_t i = 0; i < r.ps.size(); i++) {
         GPlayer& p = r.ps[i];
         out += "\n";   // 每个玩家都另起一行：首行已占用，少写这个换行会把第一个人拼进表头
@@ -1820,6 +1825,8 @@ static void game_reset_round(GRoom& r) {
     r.m_title.clear(); r.m_story.clear();
     r.m_rname.clear(); r.m_rdesc.clear(); r.m_clues.clear();
     r.m_criminal = -1; r.clue_stage = 0; r.wstage = 0;
+    r.wolf_cfg.clear(); r.wolf_board.clear(); r.ready_nicks.clear();
+    r.lovers = { -1, -1 }; r.cupid_pick.clear(); r.knight_used = 0; r.white_used = 0;
     rt_reset(r);
     if (r.type == GT_ROULETTE) {
         r.rt_cuffed = -1; r.rt_sawed = -1;
@@ -1932,12 +1939,12 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         size_t bar = rest.find('|');
         int type = atoi(rest.c_str());
         int cap = (bar == string::npos) ? 8 : atoi(rest.substr(bar + 1).c_str());
-        if (type == GT_ROULETTE) { cap = 2; }   // v9.0.3 先只做两人对决（1真人+1人机 或 2真人）
-        else { if (cap < 3) cap = 3; if (cap > 12) cap = 12; }
+        if (type == GT_ROULETTE) { cap = 4; }   // 轮盘赌支持 2 或 4 人（3 人不可开局）
         if (type != GT_WOLF && type != GT_MURDER && type != GT_UC && type != GT_ROULETTE) { send_msg(s, "[GAME_ERR]未知玩法"); return; }
-        // 角色表按人数生成，所以各玩法有人数上限
-        if (type == GT_WOLF && cap > 10) cap = 10;
-        if (type == GT_MURDER && cap > 8) cap = 8;
+        // 各玩法人数上限：狼人杀 v9.0.7 扩到 16 人
+        if (type == GT_WOLF) { if (cap < 5) cap = 5; if (cap > 16) cap = 16; }
+        else if (type == GT_MURDER) { if (cap < 3) cap = 3; if (cap > 8) cap = 8; }
+        else { if (cap < 3) cap = 3; if (cap > 12) cap = 12; }
         if (gid >= 0) { send_msg(s, "[GAME_ERR]你已经在房间里了"); return; }
         lock_guard<recursive_mutex> lk(g_gmx);
         string me = game_clean(nick, 40);
@@ -1963,6 +1970,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         GRoom* r = game_room_of(want);
         if (!r) { send_msg(s, "[GAME_ERR]房间不存在"); return; }
         if (r->started) { send_msg(s, "[GAME_ERR]这局已经开始了"); return; }
+        if (r->phase == GP_READY) { send_msg(s, "[GAME_ERR]房主正在确认开局，暂时不能加入"); return; }
         if ((int)r->ps.size() >= r->max_players) { send_msg(s, "[GAME_ERR]房间满了"); return; }
         string me = game_clean(nick, 40);
         for (size_t k = 0; k < r->ps.size(); k++) if (r->ps[k].nick == me) { send_msg(s, "[GAME_ERR]你已经在这个房间里"); return; }
@@ -2010,8 +2018,11 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
         lock_guard<recursive_mutex> lk(g_gmx);
         GRoom* r = game_room_of(gid);
         if (!r) return;
-        if (r->owner != nick) { send_msg(s, "[GAME_ERR]只有房主能加 AI"); return; }
+        // 房主判定与服务端 nickname 清洗保持一致：r.owner 存的是 game_clean 后的名字，
+        // 直接拿原始 nick 比会因首尾空白对不上，把房主挡在门外
+        if (r->owner != game_clean(nick, 40)) { send_msg(s, "[GAME_ERR]只有房主能加 AI"); return; }
         if (r->started) { send_msg(s, "[GAME_ERR]已经开始了"); return; }
+        if (r->phase == GP_READY) { send_msg(s, "[GAME_ERR]正在确认开局，不能再加人"); return; }
         if ((int)r->ps.size() >= r->max_players) { send_msg(s, "[GAME_ERR]房间满了"); return; }
         static const char* names[] = {"小豆", "阿布", "老K", "木木", "灯灯", "七七", "阿栈"};
         string nm = names[(int)r->ps.size() % 7];
@@ -2034,7 +2045,7 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
             lock_guard<recursive_mutex> lk(g_gmx);
             GRoom* r = game_room_of(gid);
             if (!r) return;
-            if (r->owner != nick) { send_msg(s, "[GAME_ERR]只有房主能开始"); return; }
+            if (r->owner != game_clean(nick, 40)) { send_msg(s, "[GAME_ERR]只有房主能开始"); return; }
             if (r->started && r->phase != GP_OVER) { send_msg(s, "[GAME_ERR]已经开始了"); return; }
             if (r->phase == GP_OVER) {
                 game_reset_round(*r);
@@ -2093,6 +2104,101 @@ static void game_handle(SOCKET s, const string& nick, const string& msg) {
             else if (hit < 0) { send_msg(s, "[GAME_ERR]找不到这个玩家"); return; }
         }
         wolf_do_shoot(gid, shooter, hit);
+        return;
+    }
+
+    // 狼人杀全员确认开局
+    if (msg.find(LC_TAG_GAME_READY) == 0) {
+        if (gid < 0) return;
+        int idx = -1;
+        {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            GRoom* r = game_room_of(gid);
+            if (!r || r->phase != GP_READY) { send_msg(s, "[GAME_ERR]现在不是确认阶段"); return; }
+            for (int i = 0; i < (int)r->ps.size(); i++)
+                if (!r->ps[i].is_ai && r->ps[i].nick == nick) idx = i;
+        }
+        if (idx >= 0) wolf_ready(gid, idx);
+        return;
+    }
+
+    // 房主取消确认
+    if (msg.find(LC_TAG_GAME_RDY_CAN) == 0) {
+        if (gid < 0) return;
+        bool owner = false;
+        {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            GRoom* r = game_room_of(gid);
+            if (r && r->owner == nick && r->phase == GP_READY) owner = true;
+        }
+        if (owner) wolf_ready_cancel(gid);
+        return;
+    }
+
+    // 骑士决斗（白天发言阶段点目标）
+    if (msg.find(LC_TAG_GAME_DUEL) == 0) {
+        string target = g_trim(msg.substr(strlen(LC_TAG_GAME_DUEL)));
+        if (gid < 0 || target.empty()) return;
+        int idx = -1, hit = -1;
+        {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            GRoom* r = game_room_of(gid);
+            if (!r || r->phase != GP_SPEAK) { send_msg(s, "[GAME_ERR]现在不是白天发言阶段"); return; }
+            for (int i = 0; i < (int)r->ps.size(); i++) {
+                if (!r->ps[i].is_ai && r->ps[i].nick == nick) idx = i;
+                if (r->ps[i].nick == target && r->ps[i].alive) hit = i;
+            }
+        }
+        if (idx < 0 || hit < 0) return;
+        wolf_duel(gid, idx, hit);
+        return;
+    }
+
+    // 白狼王自爆带人
+    if (msg.find(LC_TAG_GAME_EXPLODE) == 0) {
+        string target = g_trim(msg.substr(strlen(LC_TAG_GAME_EXPLODE)));
+        if (gid < 0 || target.empty()) return;
+        int idx = -1, hit = -1;
+        {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            GRoom* r = game_room_of(gid);
+            if (!r || r->phase != GP_SPEAK) { send_msg(s, "[GAME_ERR]现在不是白天发言阶段"); return; }
+            for (int i = 0; i < (int)r->ps.size(); i++) {
+                if (!r->ps[i].is_ai && r->ps[i].nick == nick) idx = i;
+                if (r->ps[i].nick == target && r->ps[i].alive) hit = i;
+            }
+        }
+        if (idx < 0 || hit < 0) return;
+        wolf_explode(gid, idx, hit);
+        return;
+    }
+
+    // 丘比特首夜连情侣：payload = 昵称A,昵称B
+    if (msg.find(LC_TAG_GAME_CUPID) == 0) {
+        string payload = g_trim(msg.substr(strlen(LC_TAG_GAME_CUPID)));
+        if (gid < 0 || payload.empty()) return;
+        vector<string> names;
+        {
+            string cur;
+            for (size_t i = 0; i <= payload.size(); i++) {
+                char c = (i < payload.size()) ? payload[i] : ',';
+                if (c == ',') { if (!cur.empty()) names.push_back(cur); cur.clear(); }
+                else cur += c;
+            }
+        }
+        int idx = -1, a = -1, b = -1;
+        {
+            lock_guard<recursive_mutex> lk(g_gmx);
+            GRoom* r = game_room_of(gid);
+            if (!r || r->phase != GP_NIGHT) { send_msg(s, "[GAME_ERR]现在不是夜间行动阶段"); return; }
+            for (int i = 0; i < (int)r->ps.size(); i++) {
+                if (!r->ps[i].is_ai && r->ps[i].nick == nick) idx = i;
+                if (names.size() >= 1 && r->ps[i].nick == names[0] && r->ps[i].alive) a = i;
+                if (names.size() >= 2 && r->ps[i].nick == names[1] && r->ps[i].alive) b = i;
+            }
+        }
+        if (idx < 0 || a < 0 || b < 0 || a == b) return;
+        wolf_cupid_submit(gid, idx, a, b);
         return;
     }
 
@@ -5258,6 +5364,16 @@ static LONG WINAPI srv_crash_filter(EXCEPTION_POINTERS* ep) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int nS) {
+    // 增量更新引擎命令行自测（与客户端共用 lc_update.h）
+    {
+        int lcuArgc = 0;
+        LPWSTR* lcuArgv = CommandLineToArgvW(GetCommandLineW(), &lcuArgc);
+        if (lcuArgv) {
+            int lcuRc = lcu::maybe_cli_test(lcuArgc, lcuArgv);
+            LocalFree(lcuArgv);
+            if (lcuRc >= 0) return lcuRc;
+        }
+    }
     SetUnhandledExceptionFilter(srv_crash_filter);
     HANDLE hOnce = CreateMutexA(NULL, TRUE, "LanChatServer_Single_v890");
     if (hOnce && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -5276,6 +5392,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int nS) {
     load_winhttp_srv(); sb_init(); EnableDPIAware(); SetConsoleOutputCP(936); SetConsoleCP(936);
     INITCOMMONCONTROLSEX icex; icex.dwSize = sizeof(icex); icex.dwICC = ICC_STANDARD_CLASSES; InitCommonControlsEx(&icex);
     srand((unsigned int)time(0)); ai_key_load();
+    // 先执行启动前置自更新，再播服务器入场动画；auto_update=0 关闭
+    {
+        bool srv_auto_upd = (cfg_read("auto_update") != "0");
+        lcu::LcuResult lr = lcu::run_startup_update(hi, "server", MY_VERSION, srv_auto_upd,
+                                                    GITEE_OWNER, GITEE_REPO);
+        if (lr == lcu::LCU_RESTART) ExitProcess(0);
+    }
     ShowSrvSplash(hi);
     WNDCLASSA wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = "SrvV883";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = CreateSolidBrush(COLOR_BG); RegisterClassA(&wc);
@@ -5285,6 +5408,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int nS) {
     g_srv_round_corner = (cfg_read("srv_round") != "0");
     apply_srv_round(g_hwnd, g_srv_round_corner);
     ShowWindow(g_hwnd, nS); UpdateWindow(g_hwnd); force_main_foreground(g_hwnd); SetTimer(g_hwnd, 1, 3000, NULL);
+    // v9.0.6 Win7 兼容：TLS1.2 缺失时写日志并提示（更新/AI/账号等 HTTPS 能力会受影响）。
+    if (lc_win7_tls12_missing()) {
+        add_log("[兼容] Windows 7 缺少 TLS1.2 支持（建议安装 KB3140245 并启用），更新/AI/账号功能可能失败", RGB(200, 130, 0));
+        MessageBoxA(g_hwnd, lc_tls_guidance_text(), "LAN CHAT 兼容性提示",
+                    MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    }
     MSG m; while (GetMessage(&m, NULL, 0, 0)) { TranslateMessage(&m); DispatchMessage(&m); }
     if (g_listen_sock != INVALID_SOCKET) closesocket(g_listen_sock);
     ExitProcess(0);

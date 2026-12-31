@@ -52,6 +52,7 @@ using namespace std;
 // ============ 消息宏 ============
 #define WM_TRAYICON (WM_USER + 300)
 #define WM_UPDATE_FOUND (WM_USER + 500)
+#define WM_UPDATE_DONE (WM_USER + 501)
 #define WM_CLIPBOARD_IMAGE (WM_USER + 400)
 #define WM_KICKED (WM_USER + 200)
 #define WM_SERVER_CLOSED (WM_USER + 201)
@@ -65,6 +66,8 @@ struct UploadProgressMsg { string file_id; string name; int pct; bool done; long
 #include "protocol.h"
 #include "client_internal.h"
 #include "lc_util.h"
+#include "lc_update.h"
+#include "lc_wincompat.h"
 #define GITEE_OWNER "yangziyu114515"
 #define GITEE_REPO  "lan-chat"
 // ============ WinHTTP 动态加载 ============
@@ -212,11 +215,13 @@ float g_play_rate = 1.0f;
 int g_play_volume = 100;
 // ===== v9.0.4 M6：崩溃记录与运行日志（best-effort，文件落在 exe 同目录） =====
 bool g_run_log_enabled = true;
+bool g_auto_update = true;   // v9.0.6 Steam 式启动静默增量更新（ini: auto_update=0 关闭）
 static string lc_exe_dir() {
     char buf[MAX_PATH]; GetModuleFileNameA(NULL, buf, MAX_PATH);
     char* s = strrchr(buf, '\\'); if (s) { s[1] = 0; return string(buf); }
     return string("");
 }
+static void lc_dump_stack(FILE* fp);
 static LONG WINAPI lc_crash_filter(EXCEPTION_POINTERS* ep) {
     string f = lc_exe_dir() + "client_crash.log";
     FILE* fp = fopen(f.c_str(), "a");
@@ -227,6 +232,8 @@ static LONG WINAPI lc_crash_filter(EXCEPTION_POINTERS* ep) {
         fprintf(fp, "[%04d-%02d-%02d %02d:%02d:%02d] 崩溃 异常码=0x%08X 地址=%p PID=%lu\n",
             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
             code, addr, GetCurrentProcessId());
+        // 抓取调用栈返回地址（相对主模块偏移），便于 addr2line 定位
+        lc_dump_stack(fp);
         fclose(fp);
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -240,6 +247,28 @@ void lc_log(const char* tag, const string& msg) {
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
         tag ? tag : "", msg.c_str());
     fclose(fp);
+}
+static void lc_dump_stack(FILE* fp) {
+    void* frames[40]; USHORT n = RtlCaptureStackBackTrace(0, 40, frames, NULL);
+    for (USHORT i = 0; i < n; i++) {
+        HMODULE m = NULL; DWORD_PTR off = 0;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)frames[i], &m) && m) {
+            off = (DWORD_PTR)frames[i] - (DWORD_PTR)m;
+            char mn[MAX_PATH] = {0}; GetModuleFileNameA(m, mn, MAX_PATH);
+            fprintf(fp, "  [#%02d] %s!+0x%p\n", i, mn, (void*)off);
+        } else fprintf(fp, "  [#%02d] %p\n", i, frames[i]);
+    }
+}
+static void lc_terminate_handler() {
+    FILE* fp = fopen((lc_exe_dir() + "client_crash.log").c_str(), "a");
+    if (fp) {
+        SYSTEMTIME st; GetLocalTime(&st);
+        fprintf(fp, "[%04d-%02d-%02d %02d:%02d:%02d] terminate: 未捕获 C++ 异常 PID=%lu\n",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, GetCurrentProcessId());
+        lc_dump_stack(fp);
+        fclose(fp);
+    }
+    abort();
 }
 HFONT g_font = NULL, g_title_font = NULL, g_small_font = NULL, g_tiny_font = NULL;
 HBRUSH g_bg = NULL, g_panel_bg = NULL, g_edit_bg = NULL, g_status_bg = NULL, g_light_bg = NULL, g_well_bg = NULL;
@@ -562,6 +591,7 @@ void load_config() {
                 else if (k == "play_rate") { double pr = atof(v.c_str()); if (pr >= 0.25 && pr <= 4.0) g_play_rate = (float)pr; }
                 else if (k == "play_volume") { int pv = atoi(v.c_str()); if (pv >= 0 && pv <= 100) g_play_volume = pv; }
                 else if (k == "run_log") g_run_log_enabled = (atoi(v.c_str()) != 0);
+                else if (k == "auto_update") g_auto_update = (atoi(v.c_str()) != 0);
             }
         }
     }
@@ -570,7 +600,7 @@ void save_config() {
     ofstream f(config_path);
     if (f) {
         RECT rc; GetWindowRect(g_hwnd, &rc);
-        f << "theme=" << current_theme << "\nthemefollow=" << (g_theme_follow ? 1 : 0) << "\nfont=" << current_font_size << "\nclip=" << (g_clipboard_enabled ? 1 : 0) << "\nsound=" << (g_notify_sound ? 1 : 0) << "\nautoscan=" << (g_auto_scan ? 1 : 0) << "\nvoice_rate=" << g_voice_rate << "\nmax_upload_mb=" << g_max_upload_mb << "\nplay_rate=" << g_play_rate << "\nplay_volume=" << g_play_volume << "\nrun_log=" << (g_run_log_enabled ? 1 : 0) << "\n";
+        f << "theme=" << current_theme << "\nthemefollow=" << (g_theme_follow ? 1 : 0) << "\nfont=" << current_font_size << "\nclip=" << (g_clipboard_enabled ? 1 : 0) << "\nsound=" << (g_notify_sound ? 1 : 0) << "\nautoscan=" << (g_auto_scan ? 1 : 0) << "\nvoice_rate=" << g_voice_rate << "\nmax_upload_mb=" << g_max_upload_mb << "\nplay_rate=" << g_play_rate << "\nplay_volume=" << g_play_volume << "\nrun_log=" << (g_run_log_enabled ? 1 : 0) << "\nauto_update=" << (g_auto_update ? 1 : 0) << "\n";
         f << "last_online=" << (g_last_online ? 1 : 0) << "\nlast_nick=" << g_last_nick << "\nlast_addr=" << g_last_addr << "\nlast_pwd=" << g_last_pwd << "\nlast_room=" << g_last_room << "\n";
         f << "win_x=" << (rc.left * 100 / g_scale100) << "\nwin_y=" << (rc.top * 100 / g_scale100) << "\nwin_w=" << ((rc.right - rc.left) * 100 / g_scale100) << "\nwin_h=" << ((rc.bottom - rc.top) * 100 / g_scale100) << "\n";
     }
@@ -604,7 +634,24 @@ BOOL CALLBACK SetFontCallback(HWND hChild, LPARAM lp) {
     return TRUE;
 }
 BOOL CALLBACK RepaintCallback(HWND hChild, LPARAM lp) { InvalidateRect(hChild, NULL, TRUE); UpdateWindow(hChild); return TRUE; }
-void refresh_all_fonts() { create_fonts(); if (g_hwnd) EnumChildWindows(g_hwnd, SetFontCallback, 0); InvalidateRect(g_hwnd, NULL, TRUE); }
+// 全局字号变化后：枚举本进程所有顶层窗口，子控件换字体并重绘；
+// 设置窗（SetDlgV886）使用独立的账号字体体系，只重绘不替换其子控件字体。
+BOOL CALLBACK EnumTopFontCallback(HWND hTop, LPARAM lp) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hTop, &pid);
+    if (pid != GetCurrentProcessId()) return TRUE;
+    char cls[32] = { 0 };
+    GetClassNameA(hTop, cls, sizeof(cls));
+    if (strcmp(cls, "SetDlgV886") != 0) EnumChildWindows(hTop, SetFontCallback, 0);
+    if (IsWindowVisible(hTop)) InvalidateRect(hTop, NULL, TRUE);
+    return TRUE;
+}
+void refresh_all_fonts() {
+    create_fonts();
+    if (g_hwnd) EnumChildWindows(g_hwnd, SetFontCallback, 0);
+    EnumWindows(EnumTopFontCallback, 0);
+    if (g_hwnd) InvalidateRect(g_hwnd, NULL, TRUE);
+}
 void draw_round_rect(HDC hdc, int x, int y, int w, int h, int r, COLORREF fill_color, COLORREF border_color, bool fill = true) {
     if (r > w / 2) r = w / 2; if (r > h / 2) r = h / 2;
     if (fill) { HRGN rgn = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, r * 2, r * 2); HBRUSH br = CreateSolidBrush(fill_color); FillRgn(hdc, rgn, br); DeleteObject(br); DeleteObject(rgn); }
@@ -881,14 +928,122 @@ int notice(HWND owner, const char* title, const char* text, int kind) {
     return result;
 }
 
-// ============ 狼人杀开局角色自选弹窗（房主点开始时弹出） ============
+// ============ 狼人杀板子推荐（与服务端 wolf_recommend 同构） ============
+static void wolf_recommend_cfg(int n, int cfg[12]) {
+    for (int i = 0; i < 12; i++) cfg[i] = 0;
+    cfg[11] = 1;  // 版本
+    cfg[1] = 1;   // 预言家
+    cfg[2] = 1;   // 女巫
+    if (n >= 6) cfg[3] = 1;  // 猎人
+    if (n >= 7) cfg[4] = 1;  // 守卫
+    if (n >= 8) cfg[5] = 1;  // 白痴
+    if (n >= 9) cfg[6] = 1;  // 骑士
+    if (n >= 10) cfg[7] = 1; // 丘比特
+    int wolf_total = (n <= 6) ? 2 : (n <= 9 ? 3 : (n <= 12 ? 4 : 5));
+    int gods = cfg[1] + cfg[2] + cfg[3] + cfg[4] + cfg[5] + cfg[6] + cfg[7];
+    int civil = n - wolf_total - gods;
+    int optGods[5] = { 7, 6, 5, 4, 3 };  // 丘比特、骑士、白痴、守卫、猎人
+    for (int k = 0; k < 5 && civil < 0; k++) {
+        if (cfg[optGods[k]]) { cfg[optGods[k]] = 0; civil++; }
+    }
+    if (civil < 0) civil = 0;
+    if (wolf_total >= 3 && n >= 7) cfg[0] = 1;   // 狼王
+    if (wolf_total >= 4 && n >= 11) cfg[8] = 1; // 白狼王
+    cfg[9] = civil;
+    cfg[10] = wolf_total - cfg[0] - cfg[8];      // 普通狼
+    if (cfg[10] < 1) cfg[10] = 1;
+}
+
+struct WolfRoleInfo { const char* name; const char* ability; };
+static const WolfRoleInfo g_wolf_role_info[] = {
+    { "狼人", "夜晚和队友一起刀人，白天伪装成好人。" },
+    { "狼王", "狼人阵营；被放逐或被刀出局时可开枪带走一人，被女巫毒死不能开枪。" },
+    { "白狼王", "狼人阵营；白天发言阶段可发动自爆，立即出局并带走一名玩家。" },
+    { "预言家", "每晚可查验一名玩家是好人还是狼人，结果只发给你。" },
+    { "女巫", "解药、毒药各一瓶；解药救当夜被刀者，毒药毒杀一人，同一夜只能用一瓶。" },
+    { "猎人", "被放逐或被刀出局时可开枪带走一人，被女巫毒死不能开枪。" },
+    { "守卫", "每晚守护一人（可守自己），被守护者当夜不会被狼刀死；不能连续两晚守同一人。" },
+    { "白痴", "被放逐时翻牌免死，但从此失去投票权。" },
+    { "骑士", "白天发言阶段可决斗一次：目标是狼则狼死，是好人则骑士死，每局一次。" },
+    { "丘比特", "首夜选择两名玩家结为情侣；一方出局，另一方立即殉情，殉情出局不能开枪。" },
+    { "平民", "没有夜间行动，白天靠发言和投票找出狼人；本局有平民时，平民全部出局则狼人屠民获胜。" }
+};
+
+static const char* wolf_ability_text() {
+    static string s;
+    if (!s.empty()) return s.c_str();
+    s = "【狼人阵营】\r\n";
+    for (int i = 0; i <= 2; i++) { s += "· "; s += g_wolf_role_info[i].name; s += "："; s += g_wolf_role_info[i].ability; s += "\r\n"; }
+    s += "\r\n【好人神职】\r\n";
+    for (int i = 3; i <= 9; i++) { s += "· "; s += g_wolf_role_info[i].name; s += "："; s += g_wolf_role_info[i].ability; s += "\r\n"; }
+    s += "\r\n【平民】\r\n· 平民："; s += g_wolf_role_info[10].ability; s += "\r\n";
+    s += "\r\n【胜负规则】\r\n狼人全部出局 → 好人获胜。\r\n神职全部出局（屠神），或本局有平民且平民全部出局（屠民）→ 狼人获胜。\r\n丘比特情侣中若有人出局，另一人立即殉情，殉情出局不能开枪。";
+    return s.c_str();
+}
+
+// 按服务器广播的板子摘要（如 “狼×2 狼王 预言家 平民×1”）只列本局出场角色
+static vector<string> gg_split(const string& s, char d);  // 定义在游戏空间布局段
+static string wolf_board_confirm_text(const string& board) {
+    vector<string> toks = gg_split(board, ' ');
+    bool present[11] = { false };
+    int count[11] = { 0 };
+    if (board.empty()) {
+        for (int i = 0; i < 11; i++) present[i] = true;  // 兜底：摘要缺失时展示全部
+    } else {
+        for (size_t t = 0; t < toks.size(); t++) {
+            string tk = toks[t];
+            for (int i = 0; i < 11; i++) {
+                string nm = g_wolf_role_info[i].name;
+                if (tk == nm) { present[i] = true; count[i] = 1; }
+                else if (nm == "狼人" && tk.compare(0, 2, "狼×") == 0) { present[i] = true; count[i] = atoi(tk.c_str() + 2); }
+                else if (nm == "平民" && tk.compare(0, 3, "平民×") == 0) { present[i] = true; count[i] = atoi(tk.c_str() + 3); }
+            }
+        }
+    }
+    string s = "本局板子：" + (board.empty() ? string("（服务器未提供摘要，以下为全部角色）") : board) + "\r\n";
+    s += "请先确认本局出场角色与能力，再点下方按钮确认开局。\r\n\r\n";
+    for (int i = 0; i < 11; i++) {
+        if (!present[i]) continue;
+        s += "【";
+        s += g_wolf_role_info[i].name;
+        if (count[i] > 1) { s += " ×"; s += to_string(count[i]); }
+        s += "】\r\n";
+        s += g_wolf_role_info[i].ability;
+        s += "\r\n\r\n";
+    }
+    s += "【胜负】狼人全灭→好人胜；神职全灭（屠神），或本局平民全灭（屠民）→狼人胜。";
+    return s;
+}
+
+// ============ 狼人杀开局板子弹窗（房主点开始时弹出，12 字段） ============
 struct WolfRoleState {
     int nplayers;
     int* cfg;
-    HWND chk[7];
-    HWND err;
+    HWND chk[9];
+    HWND edWolf, edCivil, err, total;
     int result;
 };
+
+static void wolf_dlg_refresh(HWND h, WolfRoleState* st) {
+    if (!st || !st->total) return;
+    int sum = 0;
+    for (int i = 0; i < 9; i++)
+        if (SendMessageA(st->chk[i], BM_GETCHECK, 0, 0) == BST_CHECKED) sum++;
+    char wb[16] = { 0 }, cb[16] = { 0 };
+    GetWindowTextA(st->edWolf, wb, 15);
+    GetWindowTextA(st->edCivil, cb, 15);
+    int wolves = atoi(wb), civil = atoi(cb);
+    if (wolves < 0) wolves = 0;
+    if (civil < 0) civil = 0;
+    sum += wolves + civil;
+    char buf[96];
+    sprintf_s(buf, "合计 %d / %d 人（普通狼 %d，平民 %d）", sum, st->nplayers, wolves, civil);
+    SetWindowTextA(st->total, buf);
+    SetWindowTextA(st->err, sum == st->nplayers ? "" : "数量合计必须等于房间人数，可点「推荐板子」自动配平。");
+    InvalidateRect(st->total, NULL, TRUE);
+    InvalidateRect(st->err, NULL, TRUE);
+}
+
 static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     WolfRoleState* st = (WolfRoleState*)GetWindowLongPtrA(h, GWLP_USERDATA);
     switch (m) {
@@ -896,25 +1051,50 @@ static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         CREATESTRUCTA* cs = (CREATESTRUCTA*)lp;
         st = (WolfRoleState*)cs->lpCreateParams;
         SetWindowLongPtrA(h, GWLP_USERDATA, (LONG_PTR)st);
-        const char* names[7] = { "狼人（基础阵营，必选）", "狼王（出局可开枪）", "预言家（每晚查验一人）",
-                                 "女巫（解药/毒药各一瓶）", "猎人（出局可开枪）", "守卫（每晚守护一人）", "白痴（被投翻牌免死）" };
-        int W = SC(460), x = SC(24), y = SC(64), cw = W - SC(48), ch = SC(34);
-        for (int i = 0; i < 7; i++) {
-            DWORD style = WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX;
-            if (i == 0) style |= WS_DISABLED;  // 狼人固定
-            st->chk[i] = CreateWindowExA(0, "BUTTON", names[i], style, x, y + i * ch, cw, ch,
+        const char* names[9] = {
+            "狼王（狼阵营，出局可开枪）", "预言家（每晚查验一人）", "女巫（解药/毒药各一瓶）",
+            "猎人（出局可开枪带人）", "守卫（每晚守护一人）", "白痴（被投翻牌免死）",
+            "骑士（白天决斗一次）", "丘比特（首夜连情侣）", "白狼王（自爆带走一人）"
+        };
+        int W = SC(640), x = SC(24), y = SC(78), ch = SC(27);
+        for (int i = 0; i < 9; i++) {
+            st->chk[i] = CreateWindowExA(0, "BUTTON", names[i], WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                                         x, y + i * ch, SC(330), ch,
                                          h, (HMENU)(INT_PTR)(3400 + i), GetModuleHandleA(NULL), NULL);
-            if (i == 0) SendMessageA(st->chk[i], BM_SETCHECK, BST_CHECKED, 0);
-            else SendMessageA(st->chk[i], BM_SETCHECK, st->cfg[i] ? BST_CHECKED : BST_UNCHECKED, 0);
+            SendMessageA(st->chk[i], BM_SETCHECK, st->cfg[i] ? BST_CHECKED : BST_UNCHECKED, 0);
         }
+        int rx = SC(386), rw = SC(230);
+        CreateWindowExA(0, "STATIC", "普通狼数量（不含狼王/白狼王）", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                        rx, SC(78), rw, SC(30), h, (HMENU)34201, GetModuleHandleA(NULL), NULL);
+        st->edWolf = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_NUMBER,
+                                     rx, SC(108), SC(80), SC(24), h, (HMENU)3420, GetModuleHandleA(NULL), NULL);
+        char num[16]; sprintf_s(num, "%d", st->cfg[10]); SetWindowTextA(st->edWolf, num);
+        CreateWindowExA(0, "STATIC", "平民数量", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                        rx, SC(142), rw, SC(20), h, (HMENU)34202, GetModuleHandleA(NULL), NULL);
+        st->edCivil = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_NUMBER,
+                                       rx, SC(164), SC(80), SC(24), h, (HMENU)3421, GetModuleHandleA(NULL), NULL);
+        sprintf_s(num, "%d", st->cfg[9]); SetWindowTextA(st->edCivil, num);
+        st->total = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                    rx, SC(196), rw, SC(20), h, (HMENU)3411, GetModuleHandleA(NULL), NULL);
+        CreateWindowExA(0, "BUTTON", "按人数推荐板子", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                        rx, SC(224), SC(150), SC(32), h, (HMENU)3430, GetModuleHandleA(NULL), NULL);
+        CreateWindowExA(0, "STATIC",
+                        "狼王、白狼王都属于狼人阵营；所有角色数量之和必须等于房间人数。",
+                        WS_CHILD | WS_VISIBLE | SS_LEFT,
+                        rx, SC(264), rw, SC(56), h, (HMENU)34203, GetModuleHandleA(NULL), NULL);
+        CreateWindowExA(0, "STATIC", "角色能力说明（开局前可对照）", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                        x, SC(330), SC(300), SC(18), h, (HMENU)34120, GetModuleHandleA(NULL), NULL);
+        CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", wolf_ability_text(),
+                        WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL | ES_AUTOVSCROLL,
+                        x, SC(350), W - SC(48), SC(178), h, (HMENU)3412, GetModuleHandleA(NULL), NULL);
         st->err = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                  x, y + 7 * ch + SC(2), cw, SC(20), h, (HMENU)3410, GetModuleHandleA(NULL), NULL);
-        int btnW = SC(118), btnH = SC(38), gap = SC(12), right = SC(22);
-        int btnY = SC(430) - SC(14) - btnH;
+                                  x, SC(536), W - SC(48), SC(20), h, (HMENU)3410, GetModuleHandleA(NULL), NULL);
+        int btnW = SC(118), btnH = SC(38), gap = SC(12), right = SC(22), btnY = SC(590);
         CreateWindowExA(0, "BUTTON", "确定开局", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                         W - right - btnW, btnY, btnW, btnH, h, (HMENU)(INT_PTR)IDOK, GetModuleHandleA(NULL), NULL);
         CreateWindowExA(0, "BUTTON", "取消", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                         W - right - btnW - gap - btnW, btnY, btnW, btnH, h, (HMENU)(INT_PTR)IDCANCEL, GetModuleHandleA(NULL), NULL);
+        wolf_dlg_refresh(h, st);
         return 0;
     }
     case WM_ERASEBKGND: return 1;
@@ -922,11 +1102,21 @@ static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORSTATIC: {
         HDC hdc = (HDC)wp;
         SetBkMode(hdc, TRANSPARENT);
-        if (m == WM_CTLCOLORSTATIC && GetDlgCtrlID((HWND)lp) == 3410) SetTextColor(hdc, RGB(232, 96, 96));
+        int cid = GetDlgCtrlID((HWND)lp);
+        if (m == WM_CTLCOLORSTATIC && cid == 3410) SetTextColor(hdc, RGB(232, 96, 96));
+        else if (m == WM_CTLCOLORSTATIC && cid == 3411) SetTextColor(hdc, RGB(45, 104, 235));
         else SetTextColor(hdc, g_themes_full[current_theme].normal_fg);
         static HBRUSH s_bg = NULL;
         if (!s_bg) s_bg = CreateSolidBrush(g_themes_full[current_theme].panel_bg);
         return (LRESULT)s_bg;
+    }
+    case WM_CTLCOLOREDIT: {
+        HDC hdc = (HDC)wp;
+        SetBkColor(hdc, input_well_color());
+        SetTextColor(hdc, g_themes_full[current_theme].normal_fg);
+        static HBRUSH s_ed = NULL;
+        if (!s_ed) s_ed = CreateSolidBrush(input_well_color());
+        return (LRESULT)s_ed;
     }
     case WM_PAINT: {
         if (!st) return 0;
@@ -940,44 +1130,65 @@ static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         HFONT of = (HFONT)SelectObject(hdc, g_title_font ? g_title_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
         SetTextColor(hdc, RGB(255, 255, 255)); SetBkMode(hdc, TRANSPARENT);
         RECT tr = { SC(22), 0, W - SC(22), th };
-        DrawTextA(hdc, "选择本局角色（不设平民）", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextA(hdc, "配置本局板子（11 种角色 · 最多 16 人）", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(hdc, of);
         HFONT bf = (HFONT)SelectObject(hdc, g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
         SetTextColor(hdc, g_themes_full[current_theme].status_fg);
-        RECT hr = { SC(24), th + SC(8), W - SC(48), SC(20) };
-        DrawTextA(hdc, "勾选要启用的神职；剩余玩家全部作为狼人，神职不能多于人数-1。", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT hr = { SC(24), th + SC(6), W - SC(48), SC(20) };
+        DrawTextA(hdc, "勾选特殊角色并填写普通狼/平民数量，合计必须等于房间人数；开局后全员确认才发牌。", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(hdc, bf);
         EndPaint(h, &ps);
         return 0;
     }
     case WM_DRAWITEM: {
         DRAWITEMSTRUCT* d = (DRAWITEMSTRUCT*)lp;
-        if (!d || (d->CtlID != IDOK && d->CtlID != IDCANCEL)) return 0;
+        if (!d || (d->CtlID != IDOK && d->CtlID != IDCANCEL && d->CtlID != 3430)) return 0;
         bool pressed = (d->itemState & ODS_SELECTED) != 0;
         RECT r = d->rcItem; int bw = r.right - r.left, bh = r.bottom - r.top;
         bool primary = (d->CtlID == IDOK);
         COLORREF bg, bd, tx;
         if (primary) { bg = pressed ? RGB(29, 78, 216) : RGB(45, 104, 235); bd = bg; tx = RGB(255, 255, 255); }
+        else if (d->CtlID == 3430) { bg = pressed ? input_well_border() : input_well_color(); bd = input_well_border(); tx = RGB(45, 104, 235); }
         else { bg = pressed ? input_well_border() : input_well_color(); bd = input_well_border(); tx = g_themes_full[current_theme].normal_fg; }
         draw_round_rect(d->hDC, r.left, r.top, bw, bh, SC(10), bg, bd, true);
         HFONT of = (HFONT)SelectObject(d->hDC, g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
         SetTextColor(d->hDC, tx); SetBkMode(d->hDC, TRANSPARENT);
-        const char* lab = primary ? "确定开局" : "取消";
+        const char* lab = primary ? "确定开局" : (d->CtlID == 3430 ? "推荐板子" : "取消");
         DrawTextA(d->hDC, lab, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(d->hDC, of);
         return 0;
     }
     case WM_COMMAND: {
         int id = LOWORD(wp);
+        int code = HIWORD(wp);
+        if (id >= 3400 && id <= 3408 && code == BN_CLICKED) { wolf_dlg_refresh(h, st); return 0; }
+        if ((id == 3420 || id == 3421) && code == EN_CHANGE) { wolf_dlg_refresh(h, st); return 0; }
+        if (id == 3430) {
+            int tmp[12];
+            wolf_recommend_cfg(st->nplayers, tmp);
+            for (int i = 0; i < 9; i++) SendMessageA(st->chk[i], BM_SETCHECK, tmp[i] ? BST_CHECKED : BST_UNCHECKED, 0);
+            char num[16];
+            sprintf_s(num, "%d", tmp[10]); SetWindowTextA(st->edWolf, num);
+            sprintf_s(num, "%d", tmp[9]); SetWindowTextA(st->edCivil, num);
+            wolf_dlg_refresh(h, st);
+            return 0;
+        }
         if (id == IDOK) {
-            int v[7] = { 0 };
-            for (int i = 0; i < 7; i++) v[i] = (SendMessageA(st->chk[i], BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
-            int gods = v[2] + v[3] + v[4] + v[5] + v[6];
-            if (gods >= st->nplayers) {
-                SetWindowTextA(st->err, "神职数量不能达到或超过人数，至少留 1 个狼人。");
+            int v[12] = { 0 };
+            for (int i = 0; i < 9; i++) v[i] = (SendMessageA(st->chk[i], BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
+            char wb[16] = { 0 }, cb[16] = { 0 };
+            GetWindowTextA(st->edWolf, wb, 15);
+            GetWindowTextA(st->edCivil, cb, 15);
+            v[10] = atoi(wb); v[9] = atoi(cb); v[11] = 1;
+            if (v[9] < 0 || v[10] < 0) { SetWindowTextA(st->err, "数量不能为负数。"); return 0; }
+            int sum = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7] + v[8] + v[9] + v[10];
+            if (sum != st->nplayers) {
+                char e[128]; sprintf_s(e, "合计 %d 人与房间 %d 人不一致，请调整或点「推荐板子」。", sum, st->nplayers);
+                SetWindowTextA(st->err, e);
                 return 0;
             }
-            for (int i = 0; i < 7; i++) st->cfg[i] = v[i];
+            if (v[0] + v[8] + v[10] < 1) { SetWindowTextA(st->err, "至少要有 1 名狼人阵营玩家。"); return 0; }
+            for (int i = 0; i < 12; i++) st->cfg[i] = v[i];
             st->result = IDOK;
             DestroyWindow(h);
         } else if (id == IDCANCEL) {
@@ -998,17 +1209,18 @@ static LRESULT CALLBACK WolfRoleDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcA(h, m, wp, lp);
 }
-// 模态弹出角色选择；返回 IDOK/IDCANCEL，cfg 为 7 个 0/1（狼,狼王,预,女,猎,守,白）
-static int wolf_role_dialog(HWND owner, int nplayers, int cfg[7]) {
+
+// 模态弹出板子配置；返回 IDOK/IDCANCEL，cfg 为 12 字段
+static int wolf_role_dialog(HWND owner, int nplayers, int cfg[12]) {
     static bool cls = false;
     if (!cls) {
         WNDCLASSA wc = {};
         wc.lpfnWndProc = WolfRoleDlgProc; wc.hInstance = GetModuleHandleA(NULL);
         wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = NULL;
-        wc.lpszClassName = "LcWolfRoleV900";
+        wc.lpszClassName = "LcWolfRoleV907";
         RegisterClassA(&wc); cls = true;
     }
-    int W = SC(460), H = SC(430);
+    int W = SC(640), H = SC(644);
     int sx, sy;
     if (owner && IsWindow(owner)) {
         RECT orc; GetWindowRect(owner, &orc);
@@ -1018,7 +1230,7 @@ static int wolf_role_dialog(HWND owner, int nplayers, int cfg[7]) {
     if (sx < 0) sx = 0; if (sy < 0) sy = 0;
     WolfRoleState* st = new WolfRoleState();
     st->nplayers = nplayers; st->cfg = cfg; st->result = IDCANCEL;
-    HWND h = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "LcWolfRoleV900", "选择狼人杀角色",
+    HWND h = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "LcWolfRoleV907", "配置狼人杀板子",
                              WS_POPUP | WS_CLIPCHILDREN, sx, sy, W, H, owner, NULL, GetModuleHandleA(NULL), st);
     if (!h) { delete st; return IDCANCEL; }
     HRGN rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, SC(16), SC(16));
@@ -1039,6 +1251,240 @@ static int wolf_role_dialog(HWND owner, int nplayers, int cfg[7]) {
     if (od && owner && IsWindow(owner)) { EnableWindow(owner, TRUE); SetForegroundWindow(owner); }
     return result;
 }
+
+// ============ 狼人杀角色图鉴（只读模态） ============
+static LRESULT CALLBACK WolfBookDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_CREATE: {
+        int W = SC(520), H = SC(560);
+        CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", wolf_ability_text(),
+                        WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL | ES_AUTOVSCROLL,
+                        SC(18), SC(58), W - SC(36), H - SC(120), h, (HMENU)3500, GetModuleHandleA(NULL), NULL);
+        CreateWindowExA(0, "BUTTON", "我知道了", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                        W - SC(138), H - SC(52), SC(120), SC(36), h, (HMENU)IDOK, GetModuleHandleA(NULL), NULL);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_CTLCOLORSTATIC: {
+        HDC hdc = (HDC)wp; SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, g_themes_full[current_theme].normal_fg);
+        static HBRUSH s_bg = NULL;
+        if (!s_bg) s_bg = CreateSolidBrush(g_themes_full[current_theme].panel_bg);
+        return (LRESULT)s_bg;
+    }
+    case WM_CTLCOLOREDIT: {
+        HDC hdc = (HDC)wp;
+        SetBkColor(hdc, input_well_color());
+        SetTextColor(hdc, g_themes_full[current_theme].normal_fg);
+        static HBRUSH s_ed = NULL;
+        if (!s_ed) s_ed = CreateSolidBrush(input_well_color());
+        return (LRESULT)s_ed;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC hdc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc); int W = rc.right, H = rc.bottom;
+        draw_round_rect(hdc, 0, 0, W, H, SC(16), g_themes_full[current_theme].panel_bg, input_well_border(), true);
+        int th = SC(46);
+        draw_round_rect(hdc, 0, 0, W, th, SC(16), RGB(45, 104, 235), CLR_INVALID, true);
+        { HBRUSH hb = CreateSolidBrush(RGB(45, 104, 235)); RECT r2 = { 0, th - SC(16), W, th }; FillRect(hdc, &r2, hb); DeleteObject(hb); }
+        HFONT of = (HFONT)SelectObject(hdc, g_title_font ? g_title_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(hdc, RGB(255, 255, 255)); SetBkMode(hdc, TRANSPARENT);
+        RECT tr = { SC(20), 0, W - SC(20), th };
+        DrawTextA(hdc, "狼人杀角色图鉴", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_DRAWITEM: {
+        DRAWITEMSTRUCT* d = (DRAWITEMSTRUCT*)lp;
+        if (!d || d->CtlID != IDOK) return 0;
+        bool pressed = (d->itemState & ODS_SELECTED) != 0;
+        RECT r = d->rcItem;
+        COLORREF bg = pressed ? RGB(29, 78, 216) : RGB(45, 104, 235);
+        draw_round_rect(d->hDC, r.left, r.top, r.right - r.left, r.bottom - r.top, SC(10), bg, bg, true);
+        HFONT of = (HFONT)SelectObject(d->hDC, g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(d->hDC, RGB(255, 255, 255)); SetBkMode(d->hDC, TRANSPARENT);
+        DrawTextA(d->hDC, "我知道了", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(d->hDC, of);
+        return 0;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK) DestroyWindow(h);
+        return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) { DestroyWindow(h); return 0; }
+        return 0;
+    case WM_CLOSE: DestroyWindow(h); return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void wolf_book_dialog(HWND owner) {
+    static bool cls = false;
+    if (!cls) {
+        WNDCLASSA wc = {};
+        wc.lpfnWndProc = WolfBookDlgProc; wc.hInstance = GetModuleHandleA(NULL);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = NULL;
+        wc.lpszClassName = "LcWolfBookV907";
+        RegisterClassA(&wc); cls = true;
+    }
+    int W = SC(520), H = SC(560);
+    int sx, sy;
+    if (owner && IsWindow(owner)) {
+        RECT orc; GetWindowRect(owner, &orc);
+        sx = orc.left + ((orc.right - orc.left) - W) / 2;
+        sy = orc.top + ((orc.bottom - orc.top) - H) / 2;
+    } else { sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2; sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2; }
+    if (sx < 0) sx = 0; if (sy < 0) sy = 0;
+    HWND h = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "LcWolfBookV907", "角色图鉴",
+                             WS_POPUP | WS_CLIPCHILDREN, sx, sy, W, H, owner, NULL, GetModuleHandleA(NULL), NULL);
+    if (!h) return;
+    HRGN rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, SC(16), SC(16));
+    SetWindowRgn(h, rgn, TRUE);
+    bool od = false;
+    if (owner && IsWindowEnabled(owner) && GetWindowThreadProcessId(owner, NULL) == GetCurrentThreadId()) {
+        EnableWindow(owner, FALSE); od = true;
+    }
+    ShowWindow(h, SW_SHOW); UpdateWindow(h);
+    MSG msg;
+    while (IsWindow(h)) {
+        BOOL r = GetMessageA(&msg, NULL, 0, 0);
+        if (r <= 0) break;
+        TranslateMessage(&msg); DispatchMessageA(&msg);
+    }
+    if (od && owner && IsWindow(owner)) { EnableWindow(owner, TRUE); SetForegroundWindow(owner); }
+}
+// ============ 开局前「本局角色+能力」强制确认窗 ============
+struct WolfConfirmState { string text; bool already; int result; };
+static LRESULT CALLBACK WolfConfirmDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    WolfConfirmState* st = (WolfConfirmState*)GetWindowLongPtrA(h, GWLP_USERDATA);
+    switch (m) {
+    case WM_CREATE: {
+        CREATESTRUCTA* cs = (CREATESTRUCTA*)lp;
+        st = (WolfConfirmState*)cs->lpCreateParams;
+        SetWindowLongPtrA(h, GWLP_USERDATA, (LONG_PTR)st);
+        int W = SC(560), H = SC(600);
+        CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", st->text.c_str(),
+                        WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL | ES_AUTOVSCROLL,
+                        SC(18), SC(58), W - SC(36), H - SC(122), h, (HMENU)3600, GetModuleHandleA(NULL), NULL);
+        int btnW = SC(168), btnH = SC(38), gap = SC(12), right = SC(20), btnY = H - SC(54);
+        CreateWindowExA(0, "BUTTON", st->already ? "我已确认（关闭）" : "我已阅读并确认",
+                        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                        W - right - btnW, btnY, btnW, btnH, h, (HMENU)IDOK, GetModuleHandleA(NULL), NULL);
+        CreateWindowExA(0, "BUTTON", "再看看", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                        W - right - btnW - gap - SC(96), btnY, SC(96), btnH, h, (HMENU)IDCANCEL, GetModuleHandleA(NULL), NULL);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_CTLCOLORSTATIC: {
+        HDC hdc = (HDC)wp; SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, g_themes_full[current_theme].normal_fg);
+        static HBRUSH s_bg = NULL;
+        if (!s_bg) s_bg = CreateSolidBrush(g_themes_full[current_theme].panel_bg);
+        return (LRESULT)s_bg;
+    }
+    case WM_CTLCOLOREDIT: {
+        HDC hdc = (HDC)wp;
+        SetBkColor(hdc, input_well_color());
+        SetTextColor(hdc, g_themes_full[current_theme].normal_fg);
+        static HBRUSH s_ed = NULL;
+        if (!s_ed) s_ed = CreateSolidBrush(input_well_color());
+        return (LRESULT)s_ed;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC hdc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc); int W = rc.right, H = rc.bottom;
+        draw_round_rect(hdc, 0, 0, W, H, SC(16), g_themes_full[current_theme].panel_bg, input_well_border(), true);
+        int th = SC(46);
+        draw_round_rect(hdc, 0, 0, W, th, SC(16), RGB(45, 104, 235), CLR_INVALID, true);
+        { HBRUSH hb = CreateSolidBrush(RGB(45, 104, 235)); RECT r2 = { 0, th - SC(16), W, th }; FillRect(hdc, &r2, hb); DeleteObject(hb); }
+        HFONT of = (HFONT)SelectObject(hdc, g_title_font ? g_title_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(hdc, RGB(255, 255, 255)); SetBkMode(hdc, TRANSPARENT);
+        RECT tr = { SC(20), 0, W - SC(20), th };
+        DrawTextA(hdc, "确认本局板子与角色能力", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
+        HFONT bf = (HFONT)SelectObject(hdc, g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(hdc, g_themes_full[current_theme].status_fg);
+        RECT hr = { SC(20), th + SC(4), W - SC(40), SC(18) };
+        DrawTextA(hdc, "看完本局出场角色与能力后，点右下角按钮确认；全员确认后才会发牌开始行动。", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, bf);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_DRAWITEM: {
+        DRAWITEMSTRUCT* d = (DRAWITEMSTRUCT*)lp;
+        if (!d || (d->CtlID != IDOK && d->CtlID != IDCANCEL)) return 0;
+        bool pressed = (d->itemState & ODS_SELECTED) != 0;
+        RECT r = d->rcItem;
+        bool primary = (d->CtlID == IDOK);
+        COLORREF bg, bd, tx;
+        if (primary) { bg = pressed ? RGB(29, 78, 216) : RGB(45, 104, 235); bd = bg; tx = RGB(255, 255, 255); }
+        else { bg = pressed ? input_well_border() : input_well_color(); bd = input_well_border(); tx = g_themes_full[current_theme].normal_fg; }
+        draw_round_rect(d->hDC, r.left, r.top, r.right - r.left, r.bottom - r.top, SC(10), bg, bd, true);
+        HFONT of = (HFONT)SelectObject(d->hDC, g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(d->hDC, tx); SetBkMode(d->hDC, TRANSPARENT);
+        const char* lab = primary ? (st && st->already ? "我已确认（关闭）" : "我已阅读并确认") : "再看看";
+        DrawTextA(d->hDC, lab, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(d->hDC, of);
+        return 0;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK) { if (st) st->result = IDOK; DestroyWindow(h); }
+        else if (LOWORD(wp) == IDCANCEL) { if (st) st->result = IDCANCEL; DestroyWindow(h); }
+        return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) { DestroyWindow(h); return 0; }
+        return 0;
+    case WM_CLOSE: DestroyWindow(h); return 0;
+    case WM_DESTROY: SetWindowLongPtrA(h, GWLP_USERDATA, 0); return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+// 模态弹出本局板子确认；返回 IDOK 表示玩家点了确认
+static int wolf_board_confirm_dialog(HWND owner, const string& board, bool already_ready) {
+    static bool cls = false;
+    if (!cls) {
+        WNDCLASSA wc = {};
+        wc.lpfnWndProc = WolfConfirmDlgProc; wc.hInstance = GetModuleHandleA(NULL);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = NULL;
+        wc.lpszClassName = "LcWolfConfirmV907";
+        RegisterClassA(&wc); cls = true;
+    }
+    int W = SC(560), H = SC(600);
+    int sx, sy;
+    if (owner && IsWindow(owner)) {
+        RECT orc; GetWindowRect(owner, &orc);
+        sx = orc.left + ((orc.right - orc.left) - W) / 2;
+        sy = orc.top + ((orc.bottom - orc.top) - H) / 2;
+    } else { sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2; sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2; }
+    if (sx < 0) sx = 0; if (sy < 0) sy = 0;
+    WolfConfirmState* st = new WolfConfirmState();
+    st->text = wolf_board_confirm_text(board);
+    st->already = already_ready;
+    st->result = IDCANCEL;
+    HWND h = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "LcWolfConfirmV907", "确认本局板子",
+                             WS_POPUP | WS_CLIPCHILDREN, sx, sy, W, H, owner, NULL, GetModuleHandleA(NULL), st);
+    if (!h) { delete st; return IDCANCEL; }
+    HRGN rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, SC(16), SC(16));
+    SetWindowRgn(h, rgn, TRUE);
+    bool od = false;
+    if (owner && IsWindowEnabled(owner) && GetWindowThreadProcessId(owner, NULL) == GetCurrentThreadId()) {
+        EnableWindow(owner, FALSE); od = true;
+    }
+    ShowWindow(h, SW_SHOW); UpdateWindow(h);
+    MSG msg;
+    while (IsWindow(h)) {
+        BOOL r = GetMessageA(&msg, NULL, 0, 0);
+        if (r <= 0) break;
+        TranslateMessage(&msg); DispatchMessageA(&msg);
+    }
+    int result = st->result;
+    delete st;
+    if (od && owner && IsWindow(owner)) { EnableWindow(owner, TRUE); SetForegroundWindow(owner); }
+    return result;
+}
+
 // ============ 自动更新与下载重启 ============
 struct UpdateInfo { bool has_update; string version, url, changelog; };
 string json_get_str(const string& json, const string& key, size_t start = 0) {
@@ -1172,9 +1618,12 @@ UpdateInfo check_update_gitee() {
     }
     return info;
 }
-void download_and_restart(const string& url, const string& ver) {
-    if (!_WinHttpOpen) return;
-    SetWindowTextA(g_status_label, "  正在下载新版本，请稍候...");
+struct UpdateDlResult { bool ok = false; string target, version, error; };
+static bool g_update_dl_busy = false;
+
+static void update_download_worker(string url, string ver) {
+    UpdateDlResult* r = new UpdateDlResult;
+    r->version = ver;
     string path = url;
     if (path.find("https://") == 0) path = path.substr(8);
     else if (path.find("http://") == 0) path = path.substr(7);
@@ -1229,54 +1678,37 @@ void download_and_restart(const string& url, const string& ver) {
             if (ok_binary && all.find("局域网聊天客户端") == string::npos) ok_binary = false;
         }
     }
-    if (!ok_binary) {
-        SetWindowTextA(g_status_label, "  更新包校验失败");
-        notice(g_hwnd, "错误", "下载到的更新包校验失败（不是有效的客户端程序），已中止更新。", NOTICE_ERROR);
+    if (!ok_binary || !success || total_size < 1024) {
+        r->error = (!ok_binary) ? "下载到的更新包校验失败（不是有效的客户端程序），已中止更新。"
+                                : "下载新版本失败，请检查网络或稍后再试。";
         DeleteFileA(new_exe.c_str());
-        return;
-    }
-    if (!success || total_size < 1024) {
-        SetWindowTextA(g_status_label, "  下载失败");
-        notice(g_hwnd, "错误", "下载新版本失败，请检查网络或稍后再试。", NOTICE_ERROR);
-        return;
-    }
-    // 目标文件：与当前程序同目录、带版本号（如 client_v8.9.1.exe）
-    char current_exe[MAX_PATH]; GetModuleFileNameA(NULL, current_exe, MAX_PATH);
-    string cur_exe = current_exe;
-    string cur_dir = cur_exe; size_t cps = cur_dir.find_last_of("\\/");
-    if (cps != string::npos) cur_dir = cur_dir.substr(0, cps + 1); else cur_dir = "";
-    string old_base = (cps != string::npos) ? cur_exe.substr(cps + 1) : cur_exe;
-    string target_exe = cur_dir + "client_v" + ver + ".exe";
-    bool same_name = (target_exe == cur_exe);
-    bool placed = false;
-    if (!same_name) {
-        DeleteFileA(target_exe.c_str());
-        placed = (CopyFileA(new_exe.c_str(), target_exe.c_str(), FALSE) != 0);
-        if (placed) {
-            WIN32_FILE_ATTRIBUTE_DATA fa; ZeroMemory(&fa, sizeof(fa));
-            if (GetFileAttributesExA(target_exe.c_str(), GetFileExInfoStandard, &fa)) placed = (fa.nFileSizeLow > 1024 * 1024);
-            else placed = false;
+    } else {
+        char current_exe[MAX_PATH]; GetModuleFileNameA(NULL, current_exe, MAX_PATH);
+        string cur_exe = current_exe;
+        string cur_dir = cur_exe; size_t cps = cur_dir.find_last_of("\\/");
+        if (cps != string::npos) cur_dir = cur_dir.substr(0, cps + 1); else cur_dir = "";
+        string target_exe = cur_dir + "client_v" + ver + ".exe";
+        bool same_name = (target_exe == cur_exe);
+        bool placed = false;
+        if (!same_name) {
+            DeleteFileA(target_exe.c_str());
+            placed = (CopyFileA(new_exe.c_str(), target_exe.c_str(), FALSE) != 0);
+            if (placed) {
+                WIN32_FILE_ATTRIBUTE_DATA fa; ZeroMemory(&fa, sizeof(fa));
+                if (GetFileAttributesExA(target_exe.c_str(), GetFileExInfoStandard, &fa)) placed = (fa.nFileSizeLow > 1024 * 1024);
+                else placed = false;
+            }
+        }
+        if (!placed) {
+            r->error = "新版本文件写入失败：\n" + target_exe + "\n\n请手动到发布页下载。";
+            DeleteFileA(new_exe.c_str());
+        } else {
+            remember_session(); g_last_online = true; save_config();
+            r->ok = true; r->target = target_exe;
         }
     }
-    if (!placed) {
-        string em = "新版本文件写入失败：\n" + target_exe + "\n\n请手动到发布页下载。";
-        notice(g_hwnd, "错误", em.c_str(), NOTICE_ERROR);
-        DeleteFileA(new_exe.c_str());
-        return;
-    }
-    // v8.9.9：版本化新文件已就位（与当前 exe 不同名，无需覆盖运行中的旧程序）。
-    // 选「是」立即启动新版本并退出当前客户端；选「否」打开文件夹手动双击兜底（不写自杀 bat，避免杀软误报）。
-    remember_session(); g_last_online = true; save_config();
-    string ask = "新版本已下载并通过校验：\n" + target_exe + "\n\n点「是」立即启动新版本并关闭当前客户端（昵称 / 服务器已记住）；\n点「否」则打开所在文件夹，稍后手动双击新版本。";
-    if (notice(g_hwnd, "更新完成", ask.c_str(), NOTICE_CONFIRM) == IDYES) {
-        ShellExecuteA(NULL, "open", target_exe.c_str(), NULL, NULL, SW_SHOWNORMAL);
-        ExitProcess(0);
-    }
-    {
-        string folder = target_exe; size_t fp = folder.find_last_of("\\/");
-        if (fp != string::npos) folder = folder.substr(0, fp);
-        ShellExecuteA(NULL, "open", folder.c_str(), NULL, NULL, SW_SHOWNORMAL);
-    }
+    g_update_dl_busy = false;
+    PostMessageA(g_hwnd, WM_UPDATE_DONE, 0, (LPARAM)r);
 }
 UpdateInfo check_update_github() {
     UpdateInfo info = {false, "", "", ""};
@@ -1487,7 +1919,7 @@ static string markdown_to_rtf(const string& md, COLORREF fg, COLORREF accent, CO
     for (size_t i = 0; i + 1 < s.size(); ) { if (s[i] == '\\' && s[i + 1] == 'n') { s.replace(i, 2, "\n"); continue; } ++i; }
     for (size_t i = 0; i < s.size(); ) { if (s[i] == '<' && i + 2 < s.size() && (s[i + 1] == 'b' || s[i + 1] == 'B') && (s[i + 2] == 'r' || s[i + 2] == 'R')) { size_t gt = s.find('>', i); if (gt != string::npos) { s.replace(i, gt - i + 1, "\n"); continue; } } ++i; }
     for (size_t i = 0; i < s.size(); ++i) { if (s[i] == '\r') { s[i] = '\n'; if (i + 1 < s.size() && s[i + 1] == '\n') s.erase(i + 1, 1); } }
-    auto rgb = [](COLORREF c) { char b[16]; sprintf(b, "\\red%d\\green%d\\blue%d", GetRValue(c), GetGValue(c), GetBValue(c)); return string(b); };
+    auto rgb = [](COLORREF c) { char b[32]; sprintf(b, "\\red%d\\green%d\\blue%d", GetRValue(c), GetGValue(c), GetBValue(c)); return string(b); };
     string rtf;
     rtf += "{\\rtf1\\ansi\\ansicpg936\\deff0\n";
     rtf += "{\\fonttbl{\\f0\\fnil\\fcharset134 Microsoft YaHei;}{\\f1\\fnil\\fcharset134 Consolas;}}\n";
@@ -1530,8 +1962,9 @@ static string markdown_to_rtf(const string& md, COLORREF fg, COLORREF accent, CO
             body.erase(body.begin()); size_t q = 0; while (q < body.size() && (body[q] == ' ' || body[q] == '\t')) ++q; body = body.substr(q);
             rtf += "\\pard\\li220\\sl280\\cf3 "; lc_rtf_inline(rtf, body, 1, 5, 6); rtf += "\\par\n"; continue;
         }
-        bool hr = body.size() >= 3; char fc = body.empty() ? 0 : body[0];  // 分隔线
-        if (hr && (fc == '-' || fc == '*' || fc == '_')) { for (size_t k = 1; k < body.size(); ++k) if (body[k] != fc && body[k] != ' ' && body[k] != '\t') { hr = false; break; } }
+        char fc = body.empty() ? 0 : body[0];
+        bool hr = (body.size() >= 3) && (fc == '-' || fc == '*' || fc == '_');  // 分隔线仅以 - * _ 开头才判定
+        if (hr) { for (size_t k = 1; k < body.size(); ++k) if (body[k] != fc && body[k] != ' ' && body[k] != '\t') { hr = false; break; } }
         if (hr) { rtf += "\\pard\\brdrb\\brdrs\\brdrw10\\brdrcolor3\\brsp80\\par\n"; continue; }
         if (body.size() >= 2 && (body[0] == '-' || body[0] == '*' || body[0] == '+') && body[1] == ' ') {  // 无序列表
             body = body.substr(2);
@@ -1733,6 +2166,7 @@ static bool g_scan_busy = false;
 #define SCAN_ROW_H 54
 static void fill_addr_edit(const string& a) { if (g_ip_edit) SetWindowTextA(g_ip_edit, a.c_str()); }
 void scan_lan_servers(bool show_dialog = false);
+void show_connect_wizard(HWND owner);   // v9.0.6 首次启动连接向导（定义在 WinMain 前）
 // 把一个扫描结果拆成 名称 / 地址 / 是否上锁
 static void scan_split(const string& line, string& name, string& addr, bool& locked) {
     name = line; addr = ""; locked = false;
@@ -4391,7 +4825,15 @@ int g_game_room_id = 0, g_game_type = 0, g_game_phase = 0, g_game_round = 0, g_g
 bool g_game_started = false;
 string g_game_owner, g_game_myword, g_game_myrole;
 string g_game_shot_for;   // 等待开枪的玩家昵称（等于自己时点击玩家发 GAME_SHOT）
-int g_game_wolf_cfg[7] = { 1, 1, 1, 1, 1, 1, 0 };  // 狼人杀开局角色配置：狼,狼王,预,女,猎,守,白
+// 狼人杀 v9.0.7 板子配置 12 字段：狼王,预,女,猎,守,白,骑,丘,白狼,平民数,普通狼数,版本
+int g_game_wolf_cfg[12] = { 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 2, 1 };
+string g_game_board;                 // 服务器广播的本局板子摘要
+vector<string> g_game_ready;         // 已确认开局的玩家昵称
+int g_wolf_skill_mode = 0;           // 0 无 1 骑士决斗 2 白狼自爆 3 丘比特连线
+vector<string> g_wolf_cupid_pick;    // 丘比特已点的两个昵称
+bool g_wolf_board_popup = false;     // 进入确认阶段后自动弹一次板子能力窗
+RECT g_wolf_book_rect = { 0, 0, 0, 0 };
+RECT g_wolf_cancel_rect = { 0, 0, 0, 0 };
 vector<GameRow> g_game_rows;
 // 恶魔轮盘赌（type=4）专属状态：[RT_STATE] 驱动
 vector<RtPlayer> g_rt_players;
@@ -4423,6 +4865,11 @@ int g_rt_shot_shooter = -1, g_rt_shot_target = -1, g_rt_shot_shell = 0, g_rt_sho
 bool g_rt_item_active = false;
 float g_rt_item_p = 1.0f;
 int g_rt_item_idx = -1, g_rt_item_id = -1, g_rt_item_tgt = -1;
+// 与服务端动画锁对齐的本地输入锁（动画进度结束后仍保留一小段，防止连点抢跑）
+DWORD g_rt_fx_lock_until = 0;
+// 真人回合 30s 行动倒计时（仅在自己回合、非过场期间递减）
+int g_rt_cd_left = 30;
+DWORD g_rt_cd_acc = 0;
 int g_rt_log_scroll = 0;            // 战斗记录向上滚动的像素偏移（0=贴底最新，>0=翻看历史）
 RECT g_rt_log_rect = { 0, 0, 0, 0 };   // 战斗记录面板矩形（滚轮命中）
 RECT g_rt_log_sb = { 0, 0, 0, 0 };      // 战斗记录滚动条轨道热区（已向两侧扩边便于点击）
@@ -4907,7 +5354,7 @@ LRESULT CALLBACK AcctDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_CREATE: {
         acct_create_fonts();
-        g_ad_nick = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, SC(106), SC(98), SC(330), SC(34), h, NULL, NULL, NULL);
+        g_ad_nick = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, SC(106), SC(98), SC(330), SC(34), h, NULL, NULL, NULL);
         g_ad_pwd = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, SC(106), SC(150), SC(330), SC(34), h, NULL, NULL, NULL);
         g_ad_email = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, SC(106), SC(202), SC(330), SC(34), h, NULL, NULL, NULL);
         SendMessageA(g_ad_email, WM_SETFONT, (WPARAM)g_acct_edit_font, TRUE);
@@ -8441,13 +8888,25 @@ static void sync_start_async(bool push) {
         g_sync_busy = false;
     }).detach();
 }
-void apply_font_change(int delta) {
-    int n = current_font_size + delta;
-    if (n < 10 || n > 40) return;
+void apply_font_size(int n) {
+    if (n < 10) n = 10;
+    if (n > 40) n = 40;
+    if (n == current_font_size) return;
     current_font_size = n;
-    refresh_all_fonts(); layout_and_refresh(win_w, win_h);
+    refresh_all_fonts();
+    layout_and_refresh(win_w, win_h);
     for (auto& m : g_group_messages) m.height_cached = false;
-    recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE);
+    recalc_group_layout(); update_group_scrollbar();
+    if (g_group_canvas) InvalidateRect(g_group_canvas, NULL, TRUE);
+    // 快捷键 / 菜单改字号时，设置窗里的数值标签同步
+    if (g_set_font_val && IsWindow(g_set_font_val)) {
+        char fb[16]; sprintf(fb, "%d", current_font_size);
+        SetWindowTextA(g_set_font_val, fb);
+    }
+    save_config();   // 立即记忆，重启后保留
+}
+void apply_font_change(int delta) {
+    apply_font_size(current_font_size + delta);
 }
 static LRESULT CALLBACK SetDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
@@ -8486,6 +8945,7 @@ static LRESULT CALLBACK SetDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (g_sync_nick.empty()) { EnableWindow(GetDlgItem(h, 3209), FALSE); EnableWindow(GetDlgItem(h, 3210), FALSE); }
         // 卡片E 缓存与存储（v9.0.2 M5）
         CreateWindowExA(0, "BUTTON", "清理视频缩略图缓存", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, SC(40), SC(572), SC(180), SC(30), h, (HMENU)3213, NULL, NULL);
+        CreateWindowExA(0, "BUTTON", "连接向导", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, SC(236), SC(572), SC(180), SC(30), h, (HMENU)3214, NULL, NULL);
         // 底部按钮：取消（次）在左，保存（主）在右
         CreateWindowExA(0, "BUTTON", "取消", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, SC(96), SC(636), SC(120), SC(40), h, (HMENU)3211, NULL, NULL);
         CreateWindowExA(0, "BUTTON", "保存", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, SC(228), SC(636), SC(168), SC(40), h, (HMENU)3205, NULL, NULL);
@@ -8513,7 +8973,7 @@ static LRESULT CALLBACK SetDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // 字段标签
         acct_text(hdc, g_acct_label_font, st.normal_fg, SC(40), SC(100), SC(64), SC(26), "主题", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         acct_text(hdc, g_acct_label_font, st.normal_fg, SC(40), SC(140), SC(64), SC(26), "字号", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        acct_text(hdc, g_acct_sub_font, st.status_fg, SC(304), SC(142), SC(76), SC(24), "范围 10–40", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        acct_text(hdc, g_acct_sub_font, st.status_fg, SC(302), SC(142), SC(86), SC(24), "Ctrl+滚轮", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         acct_text(hdc, g_acct_label_font, st.normal_fg, SC(40), SC(374), SC(80), SC(26), "语音音质", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         // 账号状态与同步说明
         { char ab[512]; sprintf(ab, "%s%s", g_sync_nick.empty() ? "未登录账号（登录后可同步设置）" : "已登录 ", g_sync_nick.empty() ? "" : g_sync_nick.c_str());
@@ -8607,6 +9067,9 @@ static LRESULT CALLBACK SetDlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             long long freed = cleanup_video_thumbs(500);
             string cmsg = freed > 0 ? ("已清理 " + format_file_size(freed) + " 视频缩略图缓存（上限 500MB）。") : "缩略图缓存未超过 500MB，无需清理。";
             notice(h, "缓存清理", cmsg.c_str(), NOTICE_INFO);
+        }
+        else if (id == 3214) {
+            show_connect_wizard(g_hwnd);
         }
         else if (id == 3205 || id == 3206 || id == 3211) { save_config(); DestroyWindow(h); }
         return 0;
@@ -9051,8 +9514,12 @@ void room_menu_toggle() {
     else room_menu_show();
 }
 // ==================== v9.0-alpha 游戏空间 ====================
-static RECT g_gg_card[4], g_gg_close, g_gg_btn[4], g_gg_log, g_gg_players, g_gg_hall;
+static RECT g_gg_card[4], g_gg_close, g_gg_btn[6], g_gg_log, g_gg_players, g_gg_hall;
 static int g_gg_btnn = 0;
+static int g_gg_btn_id[6] = { 0, 0, 0, 0, 0, 0 };   // 每个槽位对应的动作（GG_BTN_*）
+// 底部按钮动作 ID（与槽位顺序解耦，显隐/重排后点击仍准确）
+enum { GG_BTN_PRIMARY = 0, GG_BTN_ADD_AI, GG_BTN_BOOK, GG_BTN_INVITE, GG_BTN_QUIT };
+struct GgBtnDef { int id; string label; bool enabled; };
 static string g_gg_inv_from;
 static int g_gg_inv_id = 0, g_gg_inv_type = 0;
 static bool g_gg_inv_on = false;
@@ -9092,7 +9559,7 @@ static const char* gg_name(int t) {
     return "谁是卧底";
 }
 static const char* gg_sub(int t) {
-    if (t == 1) return "狼人 · 预言家 · 女巫 · 平民 · 夜间行动";
+    if (t == 1) return "16 人局 · 狼王/白狼王/骑士/丘比特等 11 角色 · 全员确认开局";
     if (t == 2) return "AI 现写剧本 · 分幕搜证 · 投票指认";
     if (t == 4) return "霰弹枪轮盘 · 多人/人机 · 简单本地AI · 困难DeepSeek";
     return "AI 出题 · 一句话描述 · 投票揪人";
@@ -9102,6 +9569,7 @@ static const char* gg_phase_txt(int p) {
     if (p == 1) return "发言阶段";
     if (p == 2) return "投票阶段";
     if (p == 4) return "夜间行动";
+    if (p == 6) return "等待全员确认";
     return "已结束";
 }
 static void gg_round_r(HDC dc, RECT r, int rad, COLORREF fill, COLORREF bd) {
@@ -9120,6 +9588,89 @@ static void gg_txt(HDC dc, const string& s, RECT r, COLORREF c, HFONT f, UINT fm
 // 转场缓动：easeOutCubic 用于缩放/展开，easeOutBack 用于卡片弹入
 static float gg_ease_out_cubic(float p) { if (p <= 0.0f) return 0.0f; if (p >= 1.0f) return 1.0f; float q = 1.0f - p; return 1.0f - q * q * q; }
 static float gg_ease_out_back(float p) { if (p <= 0.0f) return 0.0f; if (p >= 1.0f) return 1.0f; float c1 = 1.70158f, c3 = c1 + 1.0f, q = p - 1.0f; return 1.0f + c3 * q * q * q + c1 * q * q; }
+
+// 各玩法人数上限（与服务端建房校验保持一致；恶魔轮盘走独立 UI）
+static int gg_max_players(int type) {
+    if (type == 1) return 16;   // 狼人杀
+    if (type == 2) return 8;    // 剧本杀
+    if (type == 3) return 12;   // 谁是卧底
+    return 12;
+}
+
+// 按当前房间状态生成底部按钮（顺序即从左到右，最右为「离开」）
+static vector<GgBtnDef> gg_room_btn_defs() {
+    vector<GgBtnDef> v;
+    bool owner = (g_game_owner == my_nickname);
+    bool wolf = (g_game_type == 1);
+    int ph = g_game_phase;
+
+    // 主按钮：开始 / 确认开局 / 再来一局 / 技能 / 阶段状态
+    string pLabel;
+    bool pEn = true;
+    if (wolf) {
+        if (ph == 6) { pLabel = "确认开局"; pEn = true; }
+        else if (ph == 0) { pLabel = owner ? "开始" : "等待房主"; pEn = owner; }
+        else if (ph == 3) { pLabel = owner ? "再来一局" : "本局已结束"; pEn = owner; }
+        else if (ph == 1) {
+            if (g_game_myrole.find("骑士") != string::npos)
+                pLabel = (g_wolf_skill_mode == 1) ? "取消决斗" : "骑士决斗";
+            else if (g_game_myrole.find("白狼王") != string::npos)
+                pLabel = (g_wolf_skill_mode == 2) ? "取消自爆" : "白狼自爆";
+            else { pLabel = "发言中"; pEn = false; }
+        } else if (ph == 4) {
+            if (g_game_myrole.find("丘比特") != string::npos && g_game_round == 1)
+                pLabel = (g_wolf_skill_mode == 3) ? "取消连线" : "丘比特连线";
+            else { pLabel = "夜间行动"; pEn = false; }
+        } else if (ph == 2) { pLabel = "投票中"; pEn = false; }
+        else { pLabel = "进行中"; pEn = false; }
+    } else {
+        if (ph == 0) { pLabel = owner ? "开始" : "等待房主"; pEn = owner; }
+        else if (ph == 3) { pLabel = owner ? "再来一局" : "本局已结束"; pEn = owner; }
+        else if (ph == 1) { pLabel = "发言中"; pEn = false; }
+        else if (ph == 2) { pLabel = "投票中"; pEn = false; }
+        else if (ph == 4) { pLabel = "夜间行动"; pEn = false; }
+        else { pLabel = "进行中"; pEn = false; }
+    }
+    v.push_back({ GG_BTN_PRIMARY, pLabel, pEn });
+
+    // 加 AI：仅房主、开局前等待阶段、未满员（服务端同样限制）
+    if (owner && ph == 0 && (int)g_game_rows.size() < gg_max_players(g_game_type))
+        v.push_back({ GG_BTN_ADD_AI, "加 AI", true });
+
+    // 角色图鉴：狼人杀房间常驻
+    if (wolf)
+        v.push_back({ GG_BTN_BOOK, "角色图鉴", true });
+
+    // 邀请：只在等待/结算大厅阶段开放，对局中与确认阶段隐藏，避免无效操作
+    if (ph == 0 || ph == 3)
+        v.push_back({ GG_BTN_INVITE, "邀请", true });
+
+    v.push_back({ GG_BTN_QUIT, "离开", true });
+    return v;
+}
+
+// 按当前按钮定义从右向左紧凑排列；窄窗自动收窄，保证不与输入框重叠
+static void gg_layout_room_buttons(int W, int H) {
+    vector<GgBtnDef> defs = gg_room_btn_defs();
+    int n = (int)defs.size();
+    if (n > 6) n = 6;
+    g_gg_btnn = n;
+    int pad = SC(22), by = H - SC(56), bh = SC(30), gap = SC(8);
+    int avail = W - pad * 2;
+    int bw = SC(92);
+    if (n > 0) {
+        int fit = (avail - gap * (n - 1)) / n;
+        if (fit < bw) bw = fit;
+        if (bw < SC(58)) bw = SC(58);
+    }
+    int x = W - pad;
+    for (int i = n - 1; i >= 0; --i) {
+        x -= bw;
+        g_gg_btn[i] = { x, by, x + bw, by + bh };
+        g_gg_btn_id[i] = defs[i].id;
+        x -= gap;
+    }
+}
 
 static void gg_layout(int W, int H) {
     int hd = SC(46), pad = SC(22), i;
@@ -9141,12 +9692,10 @@ static void gg_layout(int W, int H) {
         // 恶魔轮盘赌走独立 rt_paint，不使用通用玩家列/日志/底部按钮几何
         g_gg_btnn = 0;
     } else {
-        int iy = hd + SC(72);
+        int iy = hd + (g_game_type == 1 ? SC(98) : SC(72));
         g_gg_players = { pad, iy, pad + SC(228), H - SC(92) };
         g_gg_log = { g_gg_players.right + SC(14), iy, W - pad, H - SC(92) };
-        int bw = SC(92), bh = SC(30), bx = W - pad, by = H - SC(56);
-        for (i = 3; i >= 0; i--) { bx -= bw; g_gg_btn[i] = { bx, by, bx + bw, by + bh }; bx -= SC(10); }
-        g_gg_btnn = 4;
+        gg_layout_room_buttons(W, H);
     }
 }
 
@@ -9465,7 +10014,14 @@ static void rt_drag_render(HWND hwnd, RECT dr) {
 
 static void rt_click(HWND hwnd, POINT pt) {
     if (g_game_type != 4) return;
-    bool fx_busy = g_rt_shot_active || g_rt_item_active;   // 过场动画播放期间禁止开枪 / 使用道具
+    // v9.0.6：过场动画播放中点击画面 = 本地快进到末帧（服务端动画锁仍权威，不会抢跑）。
+    if (g_rt_phase == 5 && (g_rt_shot_active || g_rt_item_active)) {
+        g_rt_shot_active = false; g_rt_shot_p = 1.0f;
+        g_rt_item_active = false; g_rt_item_p = 1.0f;
+        InvalidateRect(hwnd, NULL, FALSE);
+        return;
+    }
+    bool fx_busy = g_rt_shot_active || g_rt_item_active || GetTickCount() < g_rt_fx_lock_until;   // 过场动画/服务端锁期间禁止开枪与道具
     // 对局中按住中央枪身拖动 = 转动视角
     if (g_rt_phase == 5 && g_rt_gun_rect.right > g_rt_gun_rect.left && PtInRect(&g_rt_gun_rect, pt)) {
         g_rt_gun_drag = true; g_rt_gun_last = pt; SetCapture(hwnd); rt_drag_snapshot(hwnd);
@@ -9850,7 +10406,7 @@ static LRESULT CALLBACK RtHelpProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_rt_help_fb) {
             HGDIOBJ of = SelectObject(mem, g_rt_help_fb); SetTextColor(mem, RGB(190, 196, 208));
             RECT ir = { SC(24), SC(48), rc.right - SC(24), SC(90) };
-            DrawTextA(mem, "每人 4 点生命。库存上限 8 件；每次实弹打完重新装填（即一回合）时，双方各随机获得 2 件道具（种类可重复）。道具不消耗回合，使用后消耗，仅自己回合可使用；对手持有的道具会显示在其座位卡上。", -1, &ir, DT_LEFT | DT_WORDBREAK);
+            DrawTextA(mem, "每人 4 点生命。库存上限 8 件；每次实弹打完重新装填（即一回合）时，存活者各随机获得 2 件道具（种类可重复）。道具不消耗回合，使用后消耗，仅自己回合可使用；对手持有的道具会显示在其座位卡上。", -1, &ir, DT_LEFT | DT_WORDBREAK);
             SelectObject(mem, of);
         }
         struct HItem { const char* name; const char* desc; COLORREF col; };
@@ -10032,6 +10588,15 @@ static void rt_draw_itemfx(HDC dc, int W, int H, HFONT ht, HFONT hs) {
     gg_txt(dc, sub, sr, rt_fx_blend(RGB(234, 228, 217), RGB(20, 17, 22), 1.0f - fade), hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
+// 昵称对比：去掉首尾空白/不可见字符。服务端 game_clean 会 trim，本地昵称若带空白就会对不上，
+// 导致「房主按钮整排消失」（开始游戏 / 加人机都不见了）
+static string rt_trim_ws(const string& s) {
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
 static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT ht, HFONT hs) {
     rt_assets_load();
     g_rt_btnn = 0; g_rt_seatn = 0; g_rt_item_btnn = 0;
@@ -10047,7 +10612,11 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
                    C_LIVE = RGB(228, 76, 66), C_BLANK = RGB(94, 148, 218);
 
     bool started = (g_rt_phase == 5), ended = (g_rt_phase == 3);
-    bool is_owner = (g_game_owner == my_nickname);
+    // 房主判定：忽略首尾空白；房主字段为空（房间信息还没到）时按房主处理，避免底部按钮整排消失
+    string owner_t = rt_trim_ws(g_game_owner);
+    bool is_owner = owner_t.empty() || (owner_t == rt_trim_ws(my_nickname));
+    // 人数上限：优先用服务端下发值（轮盘赌 2 或 4），字段异常时回落到 4
+    int rt_cap = (g_game_max == 2 || g_game_max == 4) ? g_game_max : 4;
     bool my_turn = started && g_rt_turn == g_rt_my_idx && g_rt_my_idx >= 0;
     bool waiting_sign = (g_rt_phase == 5 && !g_rt_action_started);  // 待签阶段：全员签齐前不行动
     int opp = -1;
@@ -10065,22 +10634,108 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
     gg_round_r(dc, stt, SC(13), RGB(34, 22, 24), started ? C_RED : C_BD);
     gg_txt(dc, ph, stt, started ? RGB(255, 216, 202) : C_GOLD, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+    // 自己回合的 30s 行动倒计时（紧贴阶段胶囊左侧），胶囊底部带线性进度条
+    if (my_turn && g_rt_signed && g_rt_action_started) {
+        int cd = g_rt_cd_left < 0 ? 0 : g_rt_cd_left;
+        COLORREF cdCol = cd <= 10 ? RGB(232, 84, 72) : C_GOLD;
+        RECT cr = { stt.left - SC(108), stt.top, stt.left - SC(10), stt.bottom };
+        gg_round_r(dc, cr, SC(13), RGB(40, 24, 24), cdCol);
+        gg_txt(dc, "倒计时 " + to_string(cd) + "s", cr, cdCol, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        // 进度条：轨道贴胶囊底边，按剩余秒数缩减；≤10s 变红
+        RECT tb = { cr.left + SC(10), cr.bottom - SC(5), cr.right - SC(10), cr.bottom - SC(3) };
+        gg_round_r(dc, tb, SC(1), RGB(70, 44, 44), RGB(70, 44, 44));
+        int fillW = (tb.right - tb.left) * cd / 30;
+        if (fillW > SC(2)) {
+            RECT fb = { tb.left, tb.top, tb.left + fillW, tb.bottom };
+            gg_round_r(dc, fb, SC(1), cdCol, cdCol);
+        }
+    }
+
     // 底部按钮统一走 g_rt_btn[8]（道具图标走独立热区，不占这里）
-    int by = H - SC(58), bh = SC(38), bx = pad;
+    // 改为「先登记、最后统一排版」：按实测文字宽度分行、贴底堆叠，窄窗/大字号下会自动换行而不会掉到屏幕外
+    struct RtBtnDef { string label; bool primary; string act; int w0; };
+    vector<RtBtnDef> btns;
     auto addBtn = [&](const string& label, bool primary, const string& act, int bw0 = 128) {
-        int idx = g_rt_btnn;
-        if (idx >= 8) return;
-        int bw = SC(bw0);
-        if (bx > pad && bx + bw > W - pad) { bx = pad; by += bh + SC(8); }
-        RECT b = { bx, by, bx + bw, by + bh };
-        g_rt_btn[idx] = b; g_rt_btn_act[idx] = act; g_rt_btnn++;
-        bool hv = (g_game_hover == 500 + idx);
-        COLORREF f, bdc, tx;
-        if (primary) { f = hv ? RGB(214, 60, 60) : RGB(158, 34, 34); bdc = f; tx = RGB(255, 255, 255); }
-        else { f = hv ? RGB(58, 50, 54) : RGB(34, 29, 33); bdc = C_BD; tx = C_TXT; }
-        gg_round_r(dc, b, SC(8), f, bdc);
-        gg_txt(dc, label, b, tx, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        bx += bw + SC(10);
+        RtBtnDef d; d.label = label; d.primary = primary; d.act = act; d.w0 = bw0;
+        btns.push_back(d);
+    };
+    // topLimit：按钮区最高只能到这里（避免压住上方面板）。放不下多行时自动回退单行等宽 + 省略号
+    auto emitBtns = [&](int topLimit) {
+        g_rt_btnn = 0;
+        int n = (int)btns.size();
+        if (n > 8) n = 8;
+        if (n <= 0) return;
+        const int gap = SC(10);
+        int avail = W - pad * 2;
+        if (avail < SC(120)) avail = SC(120);
+        vector<int> bw(n, 0);
+        HGDIOBJ oldF = SelectObject(dc, hs);
+        for (int i = 0; i < n; i++) {
+            SIZE tsz = { 0, 0 };
+            GetTextExtentPoint32A(dc, btns[i].label.data(), (int)btns[i].label.size(), &tsz);
+            int need = (int)tsz.cx + SC(28);
+            int want = SC(btns[i].w0);
+            bw[i] = need > want ? need : want;
+        }
+        SelectObject(dc, oldF);
+        vector<vector<int>> rows;
+        {
+            vector<int> cur; int cw = 0;
+            for (int i = 0; i < n; i++) {
+                int addw = (cur.empty() ? 0 : gap) + bw[i];
+                if (!cur.empty() && cw + addw > avail) { rows.push_back(cur); cur.clear(); cw = 0; addw = bw[i]; }
+                cur.push_back(i); cw += addw;
+            }
+            if (!cur.empty()) rows.push_back(cur);
+        }
+        int bottom = H - SC(20), bh = SC(38), rg = SC(8);
+        int space = bottom - topLimit;
+        int rn = (int)rows.size();
+        if (rn > 1 && rn * SC(24) + (rn - 1) * rg > space) {   // 竖向放不下多行：回退单行等宽
+            rows.clear();
+            vector<int> all;
+            for (int i = 0; i < n; i++) all.push_back(i);
+            rows.push_back(all);
+            rn = 1;
+            int uni = (avail - gap * (n - 1)) / n;
+            if (uni < SC(42)) uni = SC(42);
+            for (int i = 0; i < n; i++) bw[i] = uni;
+        }
+        if (rn * bh + (rn - 1) * rg > space) {
+            bh = (space - (rn - 1) * rg) / rn;
+            if (bh < SC(22)) bh = SC(22);
+        }
+        int top = bottom - (rn * bh + (rn - 1) * rg);
+        if (top < topLimit) top = topLimit;
+        int idx = 0;
+        for (int r = 0; r < rn && idx < n; r++) {
+            int cnt = (int)rows[r].size();
+            int sumw = 0;
+            for (int k = 0; k < cnt; k++) sumw += bw[rows[r][k]];
+            int rowW = sumw + gap * (cnt - 1);
+            bool shrink = (cnt > 0 && rowW > avail);
+            int uniW = (avail - gap * (cnt - 1)) / cnt;
+            if (uniW < SC(42)) uniW = SC(42);
+            if (shrink) rowW = uniW * cnt + gap * (cnt - 1);
+            int x = pad + (avail - rowW) / 2;
+            if (x < pad) x = pad;
+            int y = top + r * (bh + rg);
+            for (int k = 0; k < cnt && idx < 8; k++) {
+                int i = rows[r][k];
+                int w = shrink ? uniW : bw[i];
+                RECT b = { x, y, x + w, y + bh };
+                g_rt_btn[idx] = b; g_rt_btn_act[idx] = btns[i].act;
+                bool hv = (g_game_hover == 500 + idx);
+                COLORREF f, bdc, tx;
+                if (btns[i].primary) { f = hv ? RGB(214, 60, 60) : RGB(158, 34, 34); bdc = f; tx = RGB(255, 255, 255); }
+                else { f = hv ? RGB(58, 50, 54) : RGB(34, 29, 33); bdc = C_BD; tx = C_TXT; }
+                gg_round_r(dc, b, SC(8), f, bdc);
+                gg_txt(dc, btns[i].label, b, tx, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                x += w + gap;
+                idx++;
+            }
+        }
+        g_rt_btnn = idx;
     };
 
     if (!started && !ended) {
@@ -10088,9 +10743,9 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
         RECT wait = { pad, hd + SC(38), W - pad, H - SC(150) };
         gg_round_r(dc, wait, SC(12), C_PANEL, C_BD);
         RECT wt = { wait.left + SC(20), wait.top + SC(16), wait.right - SC(20), wait.top + SC(44) };
-        gg_txt(dc, "双人恶魔轮盘赌 · 生死状已备", wt, C_GOLD, ht, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        gg_txt(dc, "恶魔轮盘赌 · 生死状已备（" + to_string((int)g_game_rows.size()) + "/" + to_string(rt_cap) + " 人）", wt, C_GOLD, ht, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         RECT wd = { wait.left + SC(20), wait.top + SC(48), wait.right - SC(20), wait.top + SC(88) };
-        gg_txt(dc, "两人对决：房主开始，或先加简单 / 困难人机补位；也可邀请在线好友。\n开局后需手写签下生死状（不能打字）；道具每装填随机补发、库存上限 8 件。",
+        gg_txt(dc, "支持 2 或 4 人对局：房主开始，或先加简单 / 困难人机补位；也可邀请在线好友。\n开局后需手写签下生死状（不能打字）；道具每装填随机补发、库存上限 8 件。",
                wd, C_SUB, hs, DT_LEFT | DT_WORDBREAK);
         int ry = wait.top + SC(98);
         RECT mh = { wait.left + SC(20), ry, wait.right - SC(20), ry + SC(24) };
@@ -10101,7 +10756,7 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
             RECT e = { wait.left + SC(20), ry, wait.right - SC(20), ry + SC(28) };
             gg_txt(dc, "还没有人，点下方「加简单人机 / 加困难人机」，或「邀请」好友。", e, C_SUB, hs, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         } else {
-            for (int i = 0; i < nrow && i < 2; i++) {
+            for (int i = 0; i < nrow && i < 4; i++) {
                 const GameRow& p = g_game_rows[i];
                 RECT rr = { wait.left + SC(20), ry, wait.right - SC(20), ry + SC(30) };
                 gg_round_r(dc, rr, SC(7), RGB(30, 25, 29), C_BD);
@@ -10115,14 +10770,17 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
         }
         if (is_owner) {
             addBtn("开始游戏", true, LC_TAG_GAME_START);
-            if ((int)g_game_rows.size() < 2) {
+            if ((int)g_game_rows.size() < rt_cap) {
                 addBtn("加简单人机", false, "[GAME_ADD_AI]easy");
                 addBtn("加困难人机", false, "[GAME_ADD_AI]hard");
             }
+        } else {
+            addBtn("等待房主开局", false, "", 132);   // 非房主：占位提示，点了不会有动作
         }
         addBtn("道具帮助", false, "rt_help", 96);
         addBtn("邀请", false, "invite", 96);
         addBtn("离开房间", false, "quit", 96);
+        emitBtns(H - SC(150) + SC(4));
         rt_paint_who_panel(dc, W, H, t, ht, hs);
         return;
     }
@@ -10140,27 +10798,40 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
         if (is_owner) addBtn("再来一局", true, LC_TAG_GAME_START);
         addBtn("道具帮助", false, "rt_help", 96);
         addBtn("离开房间", false, "quit", 96);
+        emitBtns(H - SC(150) + SC(4));
         rt_paint_who_panel(dc, W, H, t, ht, hs);
         return;
     }
 
-    // ===== 对局中：对手面板（顶部） =====
-    RECT op = { pad, hd + SC(36), W - pad, hd + SC(122) };  // 面板收紧，给中央枪区留更多空间
+    // ===== 对局中：其他玩家面板（顶部，2 人局 1 个 / 4 人局 3 个） =====
+    vector<int> opps;
+    for (int i = 0; i < (int)g_rt_players.size(); i++) if (i != g_rt_my_idx) opps.push_back(i);
+    int m = (int)opps.size();
     g_rt_sign_view_btn = { 0, 0, 0, 0 };
-    bool op_cur = (my_turn && opp >= 0 && opp_alive);
-    gg_round_r(dc, op, SC(12), C_PANEL, op_cur ? C_RED : C_BD);
-    if (op_cur) {
-        HPEN pen = CreatePen(PS_SOLID, SC(2), C_RED);
-        HGDIOBJ o = SelectObject(dc, pen); HBRUSH ob = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
-        RoundRect(dc, op.left, op.top, op.right, op.bottom, SC(12), SC(12));
-        SelectObject(dc, o); SelectObject(dc, ob); DeleteObject(pen);
-    }
-    if (opp >= 0 && opp < (int)g_rt_players.size()) {
+    int bandTop = hd + SC(36), bandH = SC(86), bandGap = SC(10);
+    int bandW = W - 2 * pad;
+    int panelW = (m <= 1) ? bandW : (bandW - bandGap * (m - 1)) / m;
+    int bandBottom = bandTop + bandH;
+    for (int k = 0; k < m; k++) {
+        int opp = opps[k];
+        if (opp < 0 || opp >= (int)g_rt_players.size()) continue;
         const RtPlayer& p = g_rt_players[opp];
+        RECT op = { pad + k * (panelW + bandGap), bandTop, pad + k * (panelW + bandGap) + panelW, bandBottom };
+        bool p_cur = my_turn && p.alive;
+        bool p_turn = started && g_rt_turn == opp && p.alive;   // 当前行动者（含 AI 思考中）
+        bool p_ai_think = p_turn && p.is_ai && g_rt_action_started && !waiting_sign;
+        COLORREF edgeCol = p_cur ? C_RED : (p_ai_think ? C_GOLD : C_BD);
+        gg_round_r(dc, op, SC(12), C_PANEL, edgeCol);
+        if (p_cur || p_ai_think) {
+            HPEN pen = CreatePen(PS_SOLID, SC(2), edgeCol);
+            HGDIOBJ o = SelectObject(dc, pen); HBRUSH ob = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
+            RoundRect(dc, op.left, op.top, op.right, op.bottom, SC(12), SC(12));
+            SelectObject(dc, o); SelectObject(dc, ob); DeleteObject(pen);
+        }
         string nm = p.nick;
         if (p.nick == g_game_owner) nm = "★ " + nm;
         if (p.is_ai) nm += p.ai_level == 1 ? " · 困难AI" : " · 简单AI";
-        RECT nr = { op.left + SC(16), op.top + SC(8), op.left + SC(220), op.top + SC(32) };
+        RECT nr = { op.left + SC(16), op.top + SC(8), op.right - SC(16), op.top + SC(32) };
         gg_txt(dc, nm, nr, p.alive ? C_TXT : RGB(120, 114, 110), hf, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         rt_draw_hp(dc, op.left + SC(18), op.top + SC(38), p.hp, 4, SC(20));
         if (!p.is_ai && p.signed_) {
@@ -10171,30 +10842,32 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
             g_rt_sign_view_btn = vb; g_rt_sign_view_nick = p.nick;
         }
         int cnt[10] = { 0 };
-        for (size_t k = 0; k < p.items.size(); k++) { int id = p.items[k]; if (id >= 1 && id <= 9) cnt[id]++; }
-        int ix = op.left + SC(232);
-        for (int id = 1; id <= 9; id++) if (cnt[id] > 0 && ix + SC(56) < op.right - SC(12)) {
+        for (size_t q = 0; q < p.items.size(); q++) { int id = p.items[q]; if (id >= 1 && id <= 9) cnt[id]++; }
+        int ix = op.right - SC(150);
+        for (int id = 1; id <= 9; id++) if (cnt[id] > 0 && ix + SC(56) < op.right - SC(10)) {
             RECT ir = { ix + SC(11), op.top + SC(28), ix + SC(45), op.top + SC(62) };
             rt_draw_item_icon(dc, id, ir, cnt[id], true, hs);
-            RECT nr = { ix - SC(2), op.top + SC(62), ix + SC(58), op.top + SC(78) };
-            gg_txt(dc, rt_item_short(id), nr, C_SUB, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            RECT nr2 = { ix - SC(2), op.top + SC(62), ix + SC(58), op.top + SC(78) };
+            gg_txt(dc, rt_item_short(id), nr2, C_SUB, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             ix += SC(56);
         }
+        int thinkDots = 1 + (int)(GetTickCount() / 350) % 3;
+        string dotStr; for (int z = 0; z < thinkDots; z++) dotStr += ".";
         string st;
         if (!p.alive) st = "已淘汰";
-        else if (p.is_ai) st = op_cur ? "行动中 · 点击开枪" : (waiting_sign ? "人机待命 · 等待你签名" : "等待行动");
-        else if (op_cur) st = "行动中 · 点击开枪";
+        else if (p_ai_think) st = "思考中" + dotStr;
+        else if (p.is_ai) st = waiting_sign ? "人机待命 · 等待签名" : "等待行动";
+        else if (p_cur) st = "行动中 · 点击开枪";
         else if (waiting_sign) st = p.signed_ ? "已签名 · 等待全员" : "待签名";
         else st = p.signed_ ? "等待行动" : "待签名";
-        RECT sr = { op.right - SC(232), op.top + SC(10), op.right - SC(14), op.top + SC(34) };
-        gg_txt(dc, st, sr, op_cur ? C_RED : C_SUB, hs, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        if (op_cur) { g_rt_seat[g_rt_seatn] = op; g_rt_seat_idx[g_rt_seatn] = opp; g_rt_seatn++; }
-    } else {
-        gg_txt(dc, "等待对手加入…", { op.left + SC(16), op.top, op.right - SC(16), op.bottom }, C_SUB, hs, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT sr = { op.right - SC(150), op.top + SC(10), op.right - SC(14), op.top + SC(34) };
+        COLORREF stCol = p_cur ? C_RED : (p_ai_think ? C_GOLD : C_SUB);
+        gg_txt(dc, st, sr, stCol, hs, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (p.alive && my_turn) { g_rt_seat[g_rt_seatn] = op; g_rt_seat_idx[g_rt_seatn] = opp; g_rt_seatn++; }
     }
 
     // 中央枪区（左）+ 战斗日志（右）
-    int midTop = op.bottom + SC(10), midBot = H - SC(150);
+    int midTop = bandBottom + SC(10), midBot = H - SC(150);
     RECT mid = { pad, midTop, W - pad - SC(258), midBot };
     g_rt_mid_rect = mid;
     RECT logp = { W - pad - SC(248), midTop, W - pad, midBot };
@@ -10255,8 +10928,18 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
     string tip;
     if (waiting_sign) tip = g_rt_signed ? "你已签署，等待对手签署生死状，全部签完后正式开始…" : "请先点下方「签生死状」手写签名，所有玩家签完后才会开始行动";
     else if (!g_rt_signed) tip = "请先点下方「签生死状」手写签名，签完即可开枪 / 使用道具";
-    else if (my_turn) tip = "轮到你了：点「朝自己开枪」「朝对手开枪」，或使用下方道具";
-    else { string tw = (g_rt_turn >= 0 && g_rt_turn < (int)g_rt_players.size()) ? g_rt_players[g_rt_turn].nick : string("?"); tip = "等待 " + tw + " 行动…"; }
+    else if (my_turn) tip = (m > 1) ? "轮到你了：点「朝自己开枪」，或点击上方要瞄准的对手面板；也可使用下方道具" : "轮到你了：点「朝自己开枪」「朝对手开枪」，或使用下方道具";
+    else {
+        string tw = (g_rt_turn >= 0 && g_rt_turn < (int)g_rt_players.size()) ? g_rt_players[g_rt_turn].nick : string("?");
+        bool ai_turn = (g_rt_turn >= 0 && g_rt_turn < (int)g_rt_players.size() && g_rt_players[g_rt_turn].is_ai);
+        if (ai_turn) {
+            int td = 1 + (int)(GetTickCount() / 350) % 3;
+            string dd; for (int z = 0; z < td; z++) dd += ".";
+            tip = "等待 " + tw + " 思考中" + dd + "（动画结束后行动）";
+        } else {
+            tip = "等待 " + tw + " 行动…";
+        }
+    }
     if (g_game_hover >= 600 && g_game_hover < 610) {
         int hi = g_game_hover - 600;
         if (hi >= 0 && hi < g_rt_item_btnn) { int hid = g_rt_item_btn_id[hi]; if (hid >= 1 && hid <= 9) tip = rt_item_tip(hid); }
@@ -10356,10 +11039,11 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
     }
     if (my_turn) {
         addBtn("朝自己开枪", true, "[RT_ACT]self", 132);
-        if (opp >= 0 && opp_alive) addBtn("朝对手开枪", true, "[RT_ACT]enemy:" + to_string(opp), 132);
+        if (m == 1 && opp >= 0 && opp_alive) addBtn("朝对手开枪", true, "[RT_ACT]enemy:" + to_string(opp), 132);
     }
     addBtn("道具帮助", false, "rt_help", 96);
     addBtn("离开房间", false, "quit", 96);
+    emitBtns(H - SC(142) + SC(4));
 
     // 邀请浮层（轮盘赌独立绘制，复用通用几何与点击路由）
     rt_paint_who_panel(dc, W, H, t, ht, hs);
@@ -10369,14 +11053,24 @@ static void rt_paint(HDC dc, int W, int H, const ThemeFull& t, HFONT hf, HFONT h
     rt_draw_itemfx(dc, W, H, ht, hs);
 }
 
+// 游戏窗离屏缓冲：跨帧复用，仅在窗口尺寸变化时重建，避免每帧分配/释放整屏 DDB 造成顿帧
+static HDC g_gg_off_dc = NULL;
+static HBITMAP g_gg_off_bmp = NULL;
+static int g_gg_off_w = 0, g_gg_off_h = 0;
+
 static void gg_paint(HWND hwnd, HDC hdc0) {
     RECT rc; GetClientRect(hwnd, &rc);
     int W = rc.right, H = rc.bottom;
     if (W < 10 || H < 10) return;
     gg_layout(W, H);
-    HDC dc = CreateCompatibleDC(hdc0);
-    HBITMAP bmp = CreateCompatibleBitmap(hdc0, W, H);
-    HGDIOBJ obm = SelectObject(dc, bmp);
+    if (!g_gg_off_dc) g_gg_off_dc = CreateCompatibleDC(hdc0);
+    if (!g_gg_off_bmp || g_gg_off_w != W || g_gg_off_h != H) {
+        HBITMAP nb = CreateCompatibleBitmap(hdc0, W, H);
+        HGDIOBJ prev = SelectObject(g_gg_off_dc, nb);  // 先换入新位图，旧的移出后再删
+        if (g_gg_off_bmp) DeleteObject(prev);
+        g_gg_off_bmp = nb; g_gg_off_w = W; g_gg_off_h = H;
+    }
+    HDC dc = g_gg_off_dc;
     ThemeFull& t = g_themes_full[current_theme];
     HBRUSH bgb = CreateSolidBrush(t.bg); FillRect(dc, &rc, bgb); DeleteObject(bgb);
     int hd = SC(46), pad = SC(22);
@@ -10420,7 +11114,7 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
             gg_txt(dc, gg_name(i + 1), nrc, RGB(255, 255, 255), ht, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             RECT s2 = { crd.left + SC(16), crd.top + SC(70), crd.right - SC(16), crd.top + SC(132) };
             gg_txt(dc, gg_sub(i + 1), s2, t.normal_fg, hs, DT_LEFT | DT_WORDBREAK);
-            string tip = (i == 0) ? "狼人夜战 · 5~10 人" : ((i == 1) ? "AI 编剧 · 多人搜证" : ((i == 2) ? "AI 出词 · 3~8 人" : "霰弹轮盘 · 两人对决 · 双档人机"));
+            string tip = (i == 0) ? "狼人夜战 · 5~16 人 · 11 种角色" : ((i == 1) ? "AI 编剧 · 多人搜证" : ((i == 2) ? "AI 出词 · 3~8 人" : "霰弹轮盘 · 2/4 人 · 双档人机"));
             RECT tg = { crd.left + SC(16), crd.bottom - SC(44), crd.right - SC(14), crd.bottom - SC(14) };
             gg_txt(dc, tip, tg, acc, hs, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             RECT dot = { crd.left + SC(16), crd.bottom - SC(48), crd.left + SC(60), crd.bottom - SC(45) };
@@ -10503,6 +11197,7 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
         if (g_game_type == 4) { rt_paint(dc, W, H, t, hf, ht, hs); }
         else {
         // 进房转场：左玩家列表从左滑入、右日志从右滑入、底部按钮上滑
+        gg_layout_room_buttons(W, H);   // 阶段/房主变化后同步按钮显隐与几何
         float room_e = gg_ease_out_cubic(g_game_room_p);
         int slide = (int)((1.0f - room_e) * SC(28));
         g_gg_players.left -= slide; g_gg_players.right -= slide;
@@ -10541,6 +11236,17 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
         COLORREF tipc = t.status_fg;
         if (!g_game_shot_for.empty() && g_game_shot_for == my_nickname) {
             tip = "你已出局：点左边存活玩家开枪带走一人，点自己=放弃"; tipc = RGB(230, 90, 90);
+        } else if (g_game_type == 1 && g_game_phase == 6) {
+            int rd = 0; for (size_t i = 0; i < g_game_rows.size(); i++)
+                for (size_t j = 0; j < g_game_ready.size(); j++) if (g_game_ready[j] == g_game_rows[i].nick) { rd++; break; }
+            tip = "全员确认中 " + to_string(rd) + "/" + to_string(g_game_rows.size()) + "：点底部「确认开局」";
+            tipc = gg_accent(g_game_type);
+        } else if (g_game_type == 1 && g_wolf_skill_mode == 1) {
+            tip = "骑士决斗：点左边一名玩家发动（再点一次按钮取消）"; tipc = RGB(230, 170, 60);
+        } else if (g_game_type == 1 && g_wolf_skill_mode == 2) {
+            tip = "白狼王自爆：点左边一名玩家带走他（再点一次按钮取消）"; tipc = RGB(230, 90, 90);
+        } else if (g_game_type == 1 && g_wolf_skill_mode == 3) {
+            tip = "丘比特：依次点两名玩家结为情侣（已选 " + to_string(g_wolf_cupid_pick.size()) + "/2）"; tipc = RGB(230, 120, 170);
         } else if (g_game_phase == 1) {
             string who = (g_game_turn < (int)g_game_rows.size()) ? g_game_rows[g_game_turn].nick : string("?");
             if (my_turn) { tip = "轮到你发言：在下面输入一句话，回车发送"; tipc = gg_accent(g_game_type); }
@@ -10559,6 +11265,35 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
         }
         gg_txt(dc, tip, r2, tipc, my_turn ? hf : hs, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
+        // 狼人杀板子摘要条（可点角色图鉴；确认阶段房主可取消）
+        g_wolf_book_rect = { 0, 0, 0, 0 };
+        g_wolf_cancel_rect = { 0, 0, 0, 0 };
+        if (g_game_type == 1) {
+            RECT br = { pad, hd + SC(66), W - pad, hd + SC(92) };
+            gg_round_r(dc, br, SC(7), t.chat_bg, gg_accent(g_game_type));
+            string btxt = g_game_board.empty()
+                ? "板子未生成：房主点「开始」设置角色数量，全员确认后发牌"
+                : ("本局板子：" + g_game_board);
+            int rightReserve = SC(96);
+            if (g_game_phase == 6 && g_game_owner == my_nickname) rightReserve += SC(80);
+            RECT btr = { br.left + SC(10), br.top, br.right - rightReserve, br.bottom };
+            gg_txt(dc, btxt, btr, t.status_fg, hs, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            g_wolf_book_rect = { br.right - SC(88), br.top + SC(3), br.right - SC(6), br.bottom - SC(3) };
+            bool bhv = (g_game_hover == 410);
+            gg_round_r(dc, g_wolf_book_rect, SC(6), bhv ? gg_accent(g_game_type) : t.status_bg,
+                       bhv ? gg_accent(g_game_type) : t.status_bg);
+            gg_txt(dc, "角色图鉴", g_wolf_book_rect, bhv ? RGB(255,255,255) : gg_accent(g_game_type),
+                   hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (g_game_phase == 6 && g_game_owner == my_nickname) {
+                g_wolf_cancel_rect = { g_wolf_book_rect.left - SC(80), br.top + SC(3),
+                                       g_wolf_book_rect.left - SC(6), br.bottom - SC(3) };
+                bool chv = (g_game_hover == 411);
+                gg_round_r(dc, g_wolf_cancel_rect, SC(6), chv ? t.edit_bg : t.status_bg, t.status_bg);
+                gg_txt(dc, "取消开局", g_wolf_cancel_rect, t.normal_fg, hs,
+                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        }
+
         gg_round_r(dc, g_gg_players, SC(10), t.chat_bg, t.status_bg);
         int py = g_gg_players.top + SC(8), phh = SC(32);
         for (size_t i = 0; i < g_game_rows.size() && py + phh <= g_gg_players.bottom - SC(6); i++) {
@@ -10576,9 +11311,18 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
             if (p.nick == g_game_owner) nm = "★ " + nm;
             if (p.ai) nm += " ·AI";
             if (me) nm += " ·我";
-            RECT nr = { row.left + SC(26), row.top, row.right - SC(46), row.bottom };
+            int nameRight = row.right - SC(46);
+            if (g_game_type == 1 && g_game_phase == 6) nameRight = row.right - SC(76);
+            RECT nr = { row.left + SC(26), row.top, nameRight, row.bottom };
             gg_txt(dc, nm, nr, p.alive ? t.normal_fg : RGB(120, 120, 128), hs,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (g_game_type == 1 && g_game_phase == 6) {
+                bool rd = false;
+                for (size_t ri = 0; ri < g_game_ready.size(); ri++) if (g_game_ready[ri] == p.nick) { rd = true; break; }
+                RECT rr2 = { row.right - SC(72), row.top + SC(4), row.right - SC(8), row.bottom - SC(4) };
+                gg_txt(dc, rd ? "✓ 已确认" : "… 待确认", rr2,
+                       rd ? RGB(70, 170, 100) : t.status_fg, hs, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            }
             if (p.votes > 0) {
                 RECT vr = { row.right - SC(40), row.top + SC(4), row.right - SC(8), row.bottom - SC(4) };
                 gg_round_r(dc, vr, SC(6), gg_accent(g_game_type), gg_accent(g_game_type));
@@ -10607,24 +11351,27 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
                 gg_txt(dc, g_game_logs[i], tr2, sysline ? gg_accent(g_game_type) : t.normal_fg, hs, DT_WORDBREAK);
             }
         }
-        string bl[4] = { "开始", "加 AI", "邀请", "离开" };
-        bool ended = (g_game_phase == 3);
-        bool is_owner = (g_game_owner == my_nickname);
-        if (ended && is_owner) bl[0] = "再来一局";
-        for (int i = 0; i < g_gg_btnn; i++) {
+        vector<GgBtnDef> btndefs = gg_room_btn_defs();
+        for (int i = 0; i < g_gg_btnn && i < (int)btndefs.size(); i++) {
+            const GgBtnDef& bd = btndefs[i];
             bool hv = (g_game_hover == 300 + i);
-            bool pri = (i == 0);
-            bool disabled = (i == 0 && ended && !is_owner);
+            bool pri = (bd.id == GG_BTN_PRIMARY);
+            bool disabled = !bd.enabled;
             COLORREF f, bdc, tx;
             if (disabled) { f = t.status_bg; bdc = t.status_bg; tx = t.status_fg; }
             else if (pri) { f = hv ? gg_accent(g_game_type) : t.bubble_self; bdc = f; tx = RGB(255, 255, 255); }
             else { f = hv ? t.edit_bg : t.status_bg; bdc = t.status_bg; tx = t.normal_fg; }
             gg_round_r(dc, g_gg_btn[i], SC(7), f, bdc);
-            gg_txt(dc, bl[i], g_gg_btn[i], tx, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gg_txt(dc, bd.label, g_gg_btn[i], tx, hs, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
+        bool wolf_room = (g_game_type == 1);
         RECT hint = { pad, H - SC(96), g_gg_btn[0].left - SC(12), H - SC(66) };
         string htxt;
-        if (g_game_phase == 1) htxt = "★ 是房主 · 输入后按回车发言";
+        if (wolf_room && g_game_phase == 6) htxt = "全员确认后自动发牌开局；房主可点摘要条右侧取消";
+        else if (wolf_room && g_wolf_skill_mode == 1) htxt = "决斗模式：点一名玩家作为目标";
+        else if (wolf_room && g_wolf_skill_mode == 2) htxt = "自爆模式：点一名玩家带走";
+        else if (wolf_room && g_wolf_skill_mode == 3) htxt = "连线模式：依次点两名玩家";
+        else if (g_game_phase == 1) htxt = "★ 是房主 · 输入后按回车发言";
         else if (g_game_phase == 2) htxt = "★ 是房主 · 点左边玩家投票";
         else if (g_game_phase == 4) htxt = "★ 是房主 · 夜晚点左边玩家行动";
         else htxt = "★ 是房主";
@@ -10681,9 +11428,6 @@ static void gg_paint(HWND hwnd, HDC hdc0) {
     }
 
     BitBlt(hdc0, 0, 0, W, H, dc, 0, 0, SRCCOPY);
-    SelectObject(dc, obm);
-    DeleteObject(bmp);
-    DeleteDC(dc);
 }
 
 static LRESULT CALLBACK GameEditProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -10758,6 +11502,14 @@ void game_reset_room_state() {
     g_game_myword.clear();
     g_game_myrole.clear();
     g_game_shot_for.clear();
+    g_game_board.clear();
+    g_game_ready.clear();
+    g_wolf_skill_mode = 0;
+    g_wolf_cupid_pick.clear();
+    g_wolf_board_popup = false;
+    if (g_game_wnd) KillTimer(g_game_wnd, 2);
+    g_wolf_book_rect = { 0, 0, 0, 0 };
+    g_wolf_cancel_rect = { 0, 0, 0, 0 };
     g_game_who_on = 0;
     g_game_who_hover = -1;
     g_game_invite_hover = 0;
@@ -10800,6 +11552,9 @@ void game_close() {
     }
     g_game_view = 0;
     KillTimer(g_game_wnd, 1);
+    if (g_gg_off_bmp) { DeleteObject(g_gg_off_bmp); g_gg_off_bmp = NULL; }
+    if (g_gg_off_dc) { DeleteDC(g_gg_off_dc); g_gg_off_dc = NULL; }
+    g_gg_off_w = g_gg_off_h = 0;
     if (g_game_edit) { DestroyWindow(g_game_edit); g_game_edit = NULL; }
     if (g_game_invite_edit) { DestroyWindow(g_game_invite_edit); g_game_invite_edit = NULL; }
     DestroyWindow(g_game_wnd);
@@ -10809,7 +11564,7 @@ void game_close() {
 static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
-        g_game_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd,
+        g_game_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd,
                                       (HMENU)9001, GetModuleHandleA(NULL), NULL);
         if (g_game_edit) {
             SendMessageA(g_game_edit, WM_SETFONT, (WPARAM)(g_font ? g_font : GetStockObject(DEFAULT_GUI_FONT)), TRUE);
@@ -10844,6 +11599,20 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER: {
+        if (wp == 2) {
+            KillTimer(hwnd, 2);
+            if (g_wolf_board_popup && g_game_type == 1 && g_game_phase == 6) {
+                g_wolf_board_popup = false;
+                bool already = false;
+                for (size_t ri = 0; ri < g_game_ready.size(); ri++)
+                    if (g_game_ready[ri] == my_nickname) { already = true; break; }
+                int rr = wolf_board_confirm_dialog(hwnd, g_game_board, already);
+                if (rr == IDOK && !already) game_send(LC_TAG_GAME_READY);
+            } else {
+                g_wolf_board_popup = false;
+            }
+            return 0;
+        }
         if (wp != 1) break;
         bool need = false;
         // 窗口固定铺满，只用整窗 alpha 淡入；不逐帧 SetWindowPos 改尺寸，避免分层窗口缩放卡顿
@@ -10864,6 +11633,21 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (g_game_vfade < 1.0f) {
             g_game_vfade += 0.17f; if (g_game_vfade > 1.0f) g_game_vfade = 1.0f;
+            need = true;
+        }
+        // 自己回合 30s 倒计时：过场动画/输入锁期间暂停，避免动画吃掉决策时间
+        if (g_game_type == 4 && g_rt_phase == 5 && g_rt_action_started &&
+            g_rt_turn == g_rt_my_idx && g_rt_my_idx >= 0 && g_rt_signed) {
+            bool cd_locked = g_rt_shot_active || g_rt_item_active || GetTickCount() < g_rt_fx_lock_until;
+            if (!cd_locked) {
+                g_rt_cd_acc += 16;
+                if (g_rt_cd_acc >= 1000) { g_rt_cd_acc -= 1000; if (g_rt_cd_left > 0) g_rt_cd_left--; }
+            }
+            need = true;
+        }
+        // AI 思考中：持续刷新省略号与座位高亮
+        if (g_game_type == 4 && g_rt_phase == 5 && g_rt_action_started &&
+            g_rt_turn >= 0 && g_rt_turn < (int)g_rt_players.size() && g_rt_players[g_rt_turn].is_ai) {
             need = true;
         }
         if (g_rt_shot_active) {
@@ -10986,7 +11770,8 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             for (int i = 0; i < 4; i++) {
                 if (g_gg_card[i].right > 0 && PtInRect(&g_gg_card[i], pt)) {
                     if (g_game_room_id != 0) break;
-                    int cap = (i == 3) ? 2 : 8;
+                    // 与服务端建房校验一致：狼人 16、剧本杀 8、谁是卧底 12、轮盘固定 4
+                    int cap = (i == 0) ? 16 : (i == 3) ? 4 : (i == 1) ? 8 : 12;
                     game_send(LC_TAG_GAME_NEW + to_string(i + 1) + "|" + to_string(cap));
                     g_game_logs.clear();
                     return 0;
@@ -11049,34 +11834,76 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
+        if (g_game_type == 1 && PtInRect(&g_wolf_book_rect, pt)) {
+            wolf_book_dialog(g_game_wnd);
+            return 0;
+        }
+        if (g_game_type == 1 && PtInRect(&g_wolf_cancel_rect, pt)) {
+            game_send(LC_TAG_GAME_RDY_CAN);
+            return 0;
+        }
+        bool btn_owner = (g_game_owner == my_nickname);
         for (int i = 0; i < g_gg_btnn; i++) {
             if (!PtInRect(&g_gg_btn[i], pt)) continue;
-            if (i == 0) {
-                // 狼人杀等待开局：房主先弹角色自选窗；结束后「再来一局」复用上次配置
-                if (g_game_type == 1 && g_game_owner == my_nickname && g_game_phase == 0) {
-                    int n = (int)g_game_rows.size();
-                    if (n < 5) {
-                        MessageBoxA(g_game_wnd, "狼人杀至少需要 5 名玩家（含 AI）。\n请先点「加 AI」补到 5 人以上，再点开始。", "无法开始狼人杀", MB_OK | MB_ICONINFORMATION);
-                        return 0;
-                    }
-                    int cfg[7] = { 1, (n >= 7) ? 1 : 0, 1, 1, (n >= 6) ? 1 : 0, (n >= 7) ? 1 : 0, (n >= 9) ? 1 : 0 };
-                    if (wolf_role_dialog(g_game_wnd, n, cfg) == IDOK) {
-                        for (int k = 0; k < 7; k++) g_game_wolf_cfg[k] = cfg[k];
-                        char buf[80];
-                        sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d", cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[6]);
+            int btn_id = g_gg_btn_id[i];
+            if (btn_id == GG_BTN_PRIMARY) {
+                // 狼人杀：设置板子 / 确认开局 / 再来一局 / 骑士决斗 / 白狼自爆 / 丘比特连线
+                if (g_game_type == 1) {
+                    if (g_game_phase == 0 && btn_owner) {
+                        int n = (int)g_game_rows.size();
+                        if (n < 5) {
+                            MessageBoxA(g_game_wnd, "狼人杀至少需要 5 名玩家（含 AI）。\n请先点「加 AI」补到 5 人以上，再点开始。", "无法开始狼人杀", MB_OK | MB_ICONINFORMATION);
+                            return 0;
+                        }
+                        int cfg[12];
+                        wolf_recommend_cfg(n, cfg);
+                        if (wolf_role_dialog(g_game_wnd, n, cfg) == IDOK) {
+                            for (int k = 0; k < 12; k++) g_game_wolf_cfg[k] = cfg[k];
+                            char buf[256];
+                            sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                                      cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5],
+                                      cfg[6], cfg[7], cfg[8], cfg[9], cfg[10], cfg[11]);
+                            game_send(string(LC_TAG_GAME_START) + buf);
+                        }
+                    } else if (g_game_phase == 6) {
+                        bool already = false;
+                        for (size_t ri = 0; ri < g_game_ready.size(); ri++)
+                            if (g_game_ready[ri] == my_nickname) { already = true; break; }
+                        int rr = wolf_board_confirm_dialog(g_game_wnd, g_game_board, already);
+                        if (rr == IDOK && !already) game_send(LC_TAG_GAME_READY);
+                    } else if (g_game_phase == 3 && btn_owner) {
+                        char buf[256];
+                        sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                                  g_game_wolf_cfg[0], g_game_wolf_cfg[1], g_game_wolf_cfg[2], g_game_wolf_cfg[3],
+                                  g_game_wolf_cfg[4], g_game_wolf_cfg[5], g_game_wolf_cfg[6], g_game_wolf_cfg[7],
+                                  g_game_wolf_cfg[8], g_game_wolf_cfg[9], g_game_wolf_cfg[10], g_game_wolf_cfg[11]);
                         game_send(string(LC_TAG_GAME_START) + buf);
+                    } else if (g_game_phase == 1) {
+                        if (g_game_myrole.find("骑士") != string::npos) {
+                            g_wolf_skill_mode = (g_wolf_skill_mode == 1) ? 0 : 1;
+                            g_wolf_cupid_pick.clear();
+                        } else if (g_game_myrole.find("白狼王") != string::npos) {
+                            g_wolf_skill_mode = (g_wolf_skill_mode == 2) ? 0 : 2;
+                            g_wolf_cupid_pick.clear();
+                        }
+                        InvalidateRect(hwnd, NULL, FALSE);
+                    } else if (g_game_phase == 4 && g_game_round == 1 &&
+                               g_game_myrole.find("丘比特") != string::npos) {
+                        g_wolf_skill_mode = (g_wolf_skill_mode == 3) ? 0 : 3;
+                        g_wolf_cupid_pick.clear();
+                        InvalidateRect(hwnd, NULL, FALSE);
                     }
-                } else if (g_game_type == 1 && g_game_owner == my_nickname && g_game_phase == 3) {
-                    char buf[80];
-                    sprintf_s(buf, "%d,%d,%d,%d,%d,%d,%d", g_game_wolf_cfg[0], g_game_wolf_cfg[1], g_game_wolf_cfg[2],
-                              g_game_wolf_cfg[3], g_game_wolf_cfg[4], g_game_wolf_cfg[5], g_game_wolf_cfg[6]);
-                    game_send(string(LC_TAG_GAME_START) + buf);
-                } else if (!(g_game_phase == 3 && g_game_owner != my_nickname)) {
+                } else if (btn_owner && (g_game_phase == 0 || g_game_phase == 3)) {
                     game_send(LC_TAG_GAME_START);
                 }
             }
-            else if (i == 1) game_send(LC_TAG_GAME_ADD_AI);
-            else if (i == 2) {
+            else if (btn_id == GG_BTN_ADD_AI) {
+                if (btn_owner && g_game_phase == 0) game_send(LC_TAG_GAME_ADD_AI);
+            }
+            else if (btn_id == GG_BTN_BOOK) {
+                wolf_book_dialog(g_game_wnd);
+            }
+            else if (btn_id == GG_BTN_INVITE) {
                 char buf[256] = { 0 };
                 if (g_game_edit) GetWindowTextA(g_game_edit, buf, 200);
                 string who = buf;
@@ -11085,7 +11912,7 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (!who.empty()) { game_send(LC_TAG_GAME_INVITE + who); if (g_game_edit) SetWindowTextA(g_game_edit, ""); }
                 else game_send(LC_TAG_GAME_WHO);
             }
-            else if (i == 3) {
+            else if (btn_id == GG_BTN_QUIT) {
             game_send(LC_TAG_GAME_QUIT);
             game_reset_room_state();
             g_game_view = 0; g_game_vfade = 0.0f; g_game_room_p = 1.0f;
@@ -11095,19 +11922,46 @@ static LRESULT CALLBACK GameSpaceProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
             return 0;
         }
-        if (PtInRect(&g_gg_players, pt) && (g_game_phase == 2 || g_game_phase == 4 || (!g_game_shot_for.empty() && g_game_shot_for == my_nickname))) {
+        bool row_clickable = (g_game_phase == 2 || g_game_phase == 4 ||
+                              (g_game_phase == 1 && g_wolf_skill_mode != 0) ||
+                              (!g_game_shot_for.empty() && g_game_shot_for == my_nickname));
+        if (PtInRect(&g_gg_players, pt) && row_clickable) {
             int phh = SC(32), py = g_gg_players.top + SC(8);
             for (size_t i = 0; i < g_game_rows.size(); i++) {
                 RECT row = { g_gg_players.left, py, g_gg_players.right, py + phh };
                 if (PtInRect(&row, pt)) {
+                    string target = g_game_rows[i].nick;
                     if (!g_game_shot_for.empty() && g_game_shot_for == my_nickname) {
                         // 开枪阶段：点存活玩家开枪，点自己（已出局）=放弃
-                        if (g_game_rows[i].alive || g_game_rows[i].nick == my_nickname)
-                            game_send(LC_TAG_GAME_SHOT + g_game_rows[i].nick);
+                        if (g_game_rows[i].alive || target == my_nickname)
+                            game_send(LC_TAG_GAME_SHOT + target);
                     } else if (g_game_phase == 2) {
-                        if (g_game_rows[i].alive && g_game_rows[i].nick != my_nickname) game_send(LC_TAG_GAME_VOTE + g_game_rows[i].nick);
-                    } else {
-                        game_send(LC_TAG_GAME_ACT + g_game_rows[i].nick);
+                        if (g_game_rows[i].alive && target != my_nickname) game_send(LC_TAG_GAME_VOTE + target);
+                    } else if (g_game_phase == 1 && g_wolf_skill_mode == 1) {
+                        if (g_game_rows[i].alive && target != my_nickname) {
+                            game_send(LC_TAG_GAME_DUEL + target);
+                            g_wolf_skill_mode = 0;
+                        }
+                    } else if (g_game_phase == 1 && g_wolf_skill_mode == 2) {
+                        if (g_game_rows[i].alive && target != my_nickname) {
+                            game_send(LC_TAG_GAME_EXPLODE + target);
+                            g_wolf_skill_mode = 0;
+                        }
+                    } else if (g_game_phase == 4 && g_wolf_skill_mode == 3) {
+                        if (g_game_rows[i].alive) {
+                            bool already = false;
+                            for (size_t k = 0; k < g_wolf_cupid_pick.size(); k++)
+                                if (g_wolf_cupid_pick[k] == target) already = true;
+                            if (!already) g_wolf_cupid_pick.push_back(target);
+                            if (g_wolf_cupid_pick.size() >= 2) {
+                                game_send(LC_TAG_GAME_CUPID + g_wolf_cupid_pick[0] + "," + g_wolf_cupid_pick[1]);
+                                g_wolf_cupid_pick.clear();
+                                g_wolf_skill_mode = 0;
+                            }
+                            InvalidateRect(hwnd, NULL, FALSE);
+                        }
+                    } else if (g_game_phase == 4) {
+                        game_send(LC_TAG_GAME_ACT + target);
                     }
                     return 0;
                 }
@@ -11179,6 +12033,9 @@ void game_on_server_msg(const string& msg) {
         vector<string> lines = gg_lines(msg.substr(10));   // LC_TAG_RT_STATE 前缀长 10
         if (!lines.empty()) {
             vector<string> h = gg_split(lines[0], '|');
+            int prev_rt_turn = g_rt_turn;
+            bool prev_rt_started = g_rt_action_started;
+            int prev_rt_phase = g_rt_phase;   // 必须在下面覆盖 g_rt_phase 之前取，否则“开局自动弹生死状”永远不触发
             if (h.size() >= 7) {
                 g_game_room_id = atoi(h[0].c_str());
                 g_rt_phase = atoi(h[1].c_str());
@@ -11189,8 +12046,12 @@ void game_on_server_msg(const string& msg) {
                 g_rt_shells = atoi(h[6].c_str());
                 g_rt_action_started = (h.size() >= 8 && h[7] == "1");
                 g_game_phase = g_rt_phase; g_game_turn = g_rt_turn; g_game_round = g_rt_round;
+                // 换回合（含开局首次分配）：重置 30s 倒计时；同一人空包续动不重置
+                if (g_rt_action_started && g_rt_phase == 5 &&
+                    (g_rt_turn != prev_rt_turn || !prev_rt_started)) {
+                    g_rt_cd_left = 30; g_rt_cd_acc = 0;
+                }
             }
-            int prev_rt_phase = g_rt_phase;
             g_rt_players.clear(); g_rt_my_idx = -1;
             for (size_t i = 1; i < lines.size(); i++) {
                 vector<string> f = gg_split(lines[i], '|');
@@ -11254,6 +12115,7 @@ void game_on_server_msg(const string& msg) {
             g_rt_shot_dmg = atoi(f[3].c_str());
             g_rt_shot_active = true;
             g_rt_shot_p = 0.0f;
+            g_rt_fx_lock_until = GetTickCount() + 1700;   // 与服务端开枪锁对齐
             if (g_game_wnd) { SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE); }
         }
         return;
@@ -11266,6 +12128,7 @@ void game_on_server_msg(const string& msg) {
             g_rt_item_tgt = atoi(f[2].c_str());
             g_rt_item_active = true;
             g_rt_item_p = 0.0f;
+            g_rt_fx_lock_until = GetTickCount() + 1150;   // 与服务端道具锁对齐
             if (g_game_wnd) { SetTimer(g_game_wnd, 1, 16, NULL); InvalidateRect(g_game_wnd, NULL, FALSE); }
         }
         return;
@@ -11308,6 +12171,7 @@ void game_on_server_msg(const string& msg) {
         vector<string> lines = gg_lines(msg.substr(11));
         if (lines.empty()) return;
         vector<string> h = gg_split(lines[0], '|');
+        int old_phase = g_game_phase;
         if (h.size() >= 8) {
             g_game_room_id = atoi(h[0].c_str());
             g_game_type = atoi(h[1].c_str());
@@ -11318,7 +12182,23 @@ void game_on_server_msg(const string& msg) {
             g_game_owner = h[6];
             g_game_started = (h[7] == "1");
             g_game_shot_for = (h.size() >= 10) ? h[9] : string("");
+            g_game_board = (h.size() >= 11) ? h[10] : string("");
+            g_game_ready.clear();
+            if (h.size() >= 12 && !h[11].empty()) {
+                vector<string> rd = gg_split(h[11], ';');
+                for (size_t ri = 0; ri < rd.size(); ri++) if (!rd[ri].empty()) g_game_ready.push_back(rd[ri]);
+            }
             if (g_game_type == 4 && !g_game_started) { g_rt_signed = false; g_rt_my_items.clear(); }
+            if (old_phase != g_game_phase) {
+                g_wolf_skill_mode = 0; g_wolf_cupid_pick.clear();
+                if (g_game_type == 1 && g_game_phase == 6) {
+                    g_wolf_board_popup = true;
+                    if (g_game_wnd) SetTimer(g_game_wnd, 2, 450, NULL);
+                } else {
+                    g_wolf_board_popup = false;
+                    if (g_game_wnd) KillTimer(g_game_wnd, 2);
+                }
+            }
         }
         g_game_rows.clear();
         for (size_t i = 1; i < lines.size(); i++) {
@@ -11493,9 +12373,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_bg = CreateSolidBrush(t.bg); g_panel_bg = CreateSolidBrush(t.panel_bg); g_edit_bg = CreateSolidBrush(t.edit_bg);
             g_status_bg = CreateSolidBrush(t.status_bg); g_light_bg = CreateSolidBrush(t.bg);
             g_lbl_nick = CreateWindowExA(0, "STATIC", "昵称:", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 0, 0, 0, hwnd, (HMENU)5001, NULL, NULL);
-            g_nick_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
+            g_nick_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
             g_lbl_ip = CreateWindowExA(0, "STATIC", "IP:", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 0, 0, 0, hwnd, (HMENU)5002, NULL, NULL);
-            g_ip_edit = CreateWindowExA(0, "EDIT", "127.0.0.1", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
+            g_ip_edit = CreateWindowExA(0, "EDIT", "127.0.0.1", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
             g_scan_btn = CreateWindowExA(0, "BUTTON", "扫描", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)2002, NULL, NULL);
             g_lbl_pwd = CreateWindowExA(0, "STATIC", "密码:", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 0, 0, 0, hwnd, (HMENU)5003, NULL, NULL);
             g_pwd_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
@@ -11564,7 +12444,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetTimer(hwnd, 21, 1200, NULL);
             layout_and_refresh(win_w, win_h);
             SetTimer(hwnd, 1, 80, NULL); SetTimer(hwnd, 2, 500, NULL);
-            check_update_async();
+            // v9.0.6 起改为启动前置静默增量更新（见 WinMain 的 lcu::run_startup_update），
+            // 不再在主窗口里弹“立即下载/稍后再说”的旧确认框；旧函数保留备查。
             return 0;
         }
         case WM_GETMINMAXINFO: { MINMAXINFO* mmi = (MINMAXINFO*)lp; mmi->ptMinTrackSize.x = SC(1020); mmi->ptMinTrackSize.y = SC(740); return 0; }
@@ -11580,7 +12461,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_quit_btn = CreateWindowA("BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, hwnd, (HMENU)4003, GetModuleHandleA(NULL), NULL);
             }
             if (g_quit_btn) MoveWindow(g_quit_btn, win_w - SC(190), SC(4), SC(100), g_titlebar_h - SC(8), TRUE);
-            layout_client(win_w, win_h); if (g_emoji_show && g_emoji_panel) emoji_panel_toggle(win_w, win_h); break;
+            layout_client(win_w, win_h); if (g_emoji_show && g_emoji_panel) emoji_panel_toggle(win_w, win_h);
+            // v9.0.6 游戏空间是铺满主窗的分层窗（刻意不做拖拽缩放以防逐帧改大小卡顿），
+            // 主窗尺寸变化时让它跟随铺满，避免游戏窗停留在旧尺寸。
+            if (g_game_wnd && IsWindow(g_game_wnd) && IsWindowVisible(g_game_wnd)) {
+                RECT gr;
+                if (GetWindowRect(hwnd, &gr) && gr.right - gr.left > SC(400) && gr.bottom - gr.top > SC(300))
+                    MoveWindow(g_game_wnd, gr.left, gr.top, gr.right - gr.left, gr.bottom - gr.top, TRUE);
+            }
+            break;
         }
         case WM_USER + 110: { g_auto_collapsed = false; toggle_sidebar(); break; }
         case WM_SETTINGCHANGE: {
@@ -11687,10 +12576,33 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             UpdateInfo* info = (UpdateInfo*)lp;
             int ur = open_update_dialog(hwnd, info);
             if (ur == IDYES) {
-                if (!info->url.empty()) { download_and_restart(info->url, info->version); }
-                else notice(hwnd, "错误", "未找到下载地址", NOTICE_ERROR);
+                if (!info->url.empty()) {
+                    if (!g_update_dl_busy) {
+                        g_update_dl_busy = true;
+                        SetWindowTextA(g_status_label, "  正在下载新版本，请稍候...");
+                        thread([=]() { update_download_worker(info->url, info->version); }).detach();
+                    }
+                } else notice(hwnd, "错误", "未找到下载地址", NOTICE_ERROR);
             }
             delete info; break;
+        }
+        case WM_UPDATE_DONE: {
+            UpdateDlResult* r = (UpdateDlResult*)lp;
+            if (!r->ok) {
+                SetWindowTextA(g_status_label, "  更新包下载失败");
+                notice(hwnd, "错误", r->error.c_str(), NOTICE_ERROR);
+            } else {
+                string ask = "新版本已下载并通过校验：\n" + r->target + "\n\n点「是」立即启动新版本并关闭当前客户端（昵称 / 服务器已记住）；\n点「否」则打开所在文件夹，稍后手动双击新版本。";
+                if (notice(hwnd, "更新完成", ask.c_str(), NOTICE_CONFIRM) == IDYES) {
+                    ShellExecuteA(NULL, "open", r->target.c_str(), NULL, NULL, SW_SHOWNORMAL);
+                    ExitProcess(0);
+                } else {
+                    string folder = r->target; size_t fp = folder.find_last_of("\\/");
+                    if (fp != string::npos) folder = folder.substr(0, fp);
+                    ShellExecuteA(NULL, "open", folder.c_str(), NULL, NULL, SW_SHOWNORMAL);
+                }
+            }
+            delete r; break;
         }
         case WM_SCAN_DONE: {
             int n = (int)wp;
@@ -11746,6 +12658,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         }
+        case WM_HOTKEY: {
+            // v9.0.6 全局热键 Ctrl+Alt+L：显示 / 隐藏主窗（托盘常驻时快速呼出）
+            if (wp == 0x4C01) {
+                if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+                    ShowWindow(hwnd, SW_HIDE);
+                } else {
+                    ShowWindow(hwnd, SW_SHOW);
+                    SetForegroundWindow(hwnd);
+                    stop_tray_blink();
+                }
+            }
+            return 0;
+        }
         case WM_TRAYICON: {
             if (lp == WM_LBUTTONDBLCLK) { ShowWindow(hwnd, SW_SHOW); SetForegroundWindow(hwnd); stop_tray_blink(); if (g_unread > 0) { g_unread = 0; InvalidateRect(hwnd, NULL, TRUE); } }
             else if (lp == NIN_BALLOONUSERCLICK) { ShowWindow(hwnd, SW_SHOW); SetForegroundWindow(hwnd); stop_tray_blink(); if (g_unread > 0) { g_unread = 0; InvalidateRect(hwnd, NULL, TRUE); } }
@@ -11777,7 +12702,7 @@ case WM_DOWNLOAD_PROGRESS: {
     if (up) { update_download_bubble(up->file_id, up->pct, up->done, up->name, up->size, up->failed); delete up; }
     break;
 }
-        case WM_USER + 100: { EnableWindow(g_conn_btn, TRUE); SetWindowTextA(g_status_label, "  连接失败"); notice(g_hwnd, "错误", "连接失败！", NOTICE_ERROR); break; }
+        case WM_USER + 100: { EnableWindow(g_conn_btn, TRUE); SetWindowTextA(g_status_label, "  连接失败"); notice(g_hwnd, "连接失败", "无法连接到服务器，请依次检查：\n1. 服务器端是否已启动；\n2. 地址和端口是否正确（默认 8888）；\n3. 两台设备是否在同一局域网，系统防火墙是否放行；\n4. Windows 7 若需云端/更新功能，应安装 KB3140245 并启用 TLS 1.2。", NOTICE_ERROR); break; }
         case WM_USER + 101: {
             connected = true; g_account_bound = false; g_last_online = true;
             SetWindowTextA(g_status_label, ("  已连接 - " + my_nickname).c_str());
@@ -11800,6 +12725,7 @@ case WM_DOWNLOAD_PROGRESS: {
             break;
         }
         case WM_USER + 105: {
+            stop_tray_blink();
             thread(recv_thread, sock).detach(); thread(heartbeat_thread, sock).detach();
             g_last_online = true;
             EnableWindow(g_conn_btn, FALSE);
@@ -11817,6 +12743,10 @@ case WM_DOWNLOAD_PROGRESS: {
             EnableWindow(g_nick_edit, TRUE); EnableWindow(g_pwd_edit, TRUE); EnableWindow(g_ip_edit, TRUE);
             SetWindowTextA(g_status_label, "  重连失败，请手动连接");
             notice(g_hwnd, "自动重连失败", "多次自动重连未成功，请检查网络或服务器后手动点击「连接」。", NOTICE_WARN);
+            // v9.0.6 托盘闪烁 + 气泡 + 任务栏闪烁，确保用户注意到断线
+            start_tray_blink();
+            if (g_tray_added) show_balloon("自动重连失败", "多次重连未成功，请检查网络或服务器后手动连接。");
+            FlashWindow(g_hwnd, TRUE);
             break;
         }
         case WM_USER + 107: {
@@ -11885,10 +12815,10 @@ case WM_DOWNLOAD_PROGRESS: {
                 }
             }
             else if (id == 2031) {
-                if (current_font_size < 40) { current_font_size += 2; refresh_all_fonts(); layout_and_refresh(win_w, win_h); for (auto& m : g_group_messages) m.height_cached = false; recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE); }
+                apply_font_change(2);
             }
             else if (id == 2032) {
-                if (current_font_size > 10) { current_font_size -= 2; refresh_all_fonts(); layout_and_refresh(win_w, win_h); for (auto& m : g_group_messages) m.height_cached = false; recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE); }
+                apply_font_change(-2);
             }
             else if (id == 2033) { inline_voice_stop(); g_group_messages.clear(); recalc_group_layout(); update_group_scrollbar(); InvalidateRect(g_group_canvas, NULL, TRUE); }
             else if (id == 2050) open_ai_dialog();
@@ -11931,8 +12861,205 @@ case WM_DOWNLOAD_PROGRESS: {
     }
     return DefWindowProc(hwnd, msg, wp, lp);
 }
+// ==================== v9.0.6 首次启动连接向导（复用主窗口连接控件与扫描结果窗） ====================
+static HWND g_wiz_hwnd = NULL;
+static HWND g_wiz_nick = NULL, g_wiz_addr = NULL, g_wiz_status = NULL;
+static HFONT g_wiz_f = NULL, g_wiz_ft = NULL;
+#define WIZ_ID_NICK 9201
+#define WIZ_ID_ADDR 9202
+#define WIZ_ID_SCAN 9203
+#define WIZ_ID_CONN 9204
+#define WIZ_ID_SKIP 9205
+#define WIZ_ID_STATUS 9206
+
+static LRESULT CALLBACK WizProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE: {
+        g_wiz_f = CreateFontA(-SC(10), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                               DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                               CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Microsoft YaHei UI");
+        g_wiz_ft = CreateFontA(-SC(14), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Microsoft YaHei UI");
+        auto addLbl = [&](const char* txt, int x, int y, int w, int hh, bool title) {
+            HWND c = CreateWindowExA(0, "STATIC", txt, WS_CHILD | WS_VISIBLE,
+                                     SC(x), SC(y), SC(w), SC(hh), h, NULL, GetModuleHandleA(NULL), NULL);
+            SendMessageA(c, WM_SETFONT, (WPARAM)(title ? g_wiz_ft : g_wiz_f), TRUE);
+            return c;
+        };
+        addLbl("欢迎使用局域网聊天", 20, 14, 400, 24, true);
+        addLbl("三步完成连接：填写昵称 → 选择服务器 → 连接", 20, 40, 400, 18, false);
+        addLbl("昵称", 20, 74, 48, 22, false);
+        g_wiz_nick = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                     SC(76), SC(70), SC(344), SC(26), h, (HMENU)(INT_PTR)WIZ_ID_NICK,
+                                     GetModuleHandleA(NULL), NULL);
+        SendMessageA(g_wiz_nick, WM_SETFONT, (WPARAM)g_wiz_f, TRUE);
+        addLbl("服务器", 20, 112, 48, 22, false);
+        g_wiz_addr = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                     SC(76), SC(108), SC(232), SC(26), h, (HMENU)(INT_PTR)WIZ_ID_ADDR,
+                                     GetModuleHandleA(NULL), NULL);
+        SendMessageA(g_wiz_addr, WM_SETFONT, (WPARAM)g_wiz_f, TRUE);
+        HWND bScan = CreateWindowExA(0, "BUTTON", "扫描局域网",
+                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                      SC(316), SC(107), SC(104), SC(28), h, (HMENU)(INT_PTR)WIZ_ID_SCAN,
+                                      GetModuleHandleA(NULL), NULL);
+        SendMessageA(bScan, WM_SETFONT, (WPARAM)g_wiz_f, TRUE);
+        addLbl("不知道服务器地址？点“扫描局域网”，在弹出的列表中选择服务器；本机测试可填 127.0.0.1:8888。",
+               76, 140, 344, 42, false);
+        g_wiz_status = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                       SC(20), SC(192), SC(400), SC(22), h, (HMENU)(INT_PTR)WIZ_ID_STATUS,
+                                       GetModuleHandleA(NULL), NULL);
+        SendMessageA(g_wiz_status, WM_SETFONT, (WPARAM)g_wiz_f, TRUE);
+        HWND bSkip = CreateWindowExA(0, "BUTTON", "稍后手动设置",
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                     SC(20), SC(246), SC(120), SC(36), h, (HMENU)(INT_PTR)WIZ_ID_SKIP,
+                                     GetModuleHandleA(NULL), NULL);
+        SendMessageA(bSkip, WM_SETFONT, (WPARAM)g_wiz_f, TRUE);
+        HWND bConn = CreateWindowExA(0, "BUTTON", "连接并进入",
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                     SC(290), SC(246), SC(130), SC(36), h, (HMENU)(INT_PTR)WIZ_ID_CONN,
+                                     GetModuleHandleA(NULL), NULL);
+        SendMessageA(bConn, WM_SETFONT, (WPARAM)g_wiz_f, TRUE);
+        if (!g_last_nick.empty()) SetWindowTextA(g_wiz_nick, g_last_nick.c_str());
+        string addr0 = g_last_addr.empty() ? string("127.0.0.1:8888") : g_last_addr;
+        SetWindowTextA(g_wiz_addr, addr0.c_str());
+        SetTimer(h, 1, 500, NULL);
+        return 0;
+    }
+    case WM_CTLCOLORSTATIC: {
+        HDC hdc = (HDC)wp;
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(31, 41, 55));
+        return (LRESULT)GetStockObject(WHITE_BRUSH);
+    }
+    case WM_DRAWITEM: {
+        DRAWITEMSTRUCT* d = (DRAWITEMSTRUCT*)lp;
+        if (!d || d->CtlType != ODT_BUTTON) break;
+        bool primary = (d->CtlID == WIZ_ID_CONN);
+        COLORREF fill = primary ? RGB(37, 99, 235) : RGB(245, 247, 250);
+        if (d->itemState & ODS_SELECTED) fill = primary ? RGB(29, 78, 216) : RGB(226, 231, 239);
+        HBRUSH br = CreateSolidBrush(fill);
+        FillRect(d->hDC, &d->rcItem, br);
+        DeleteObject(br);
+        if (!primary) {
+            HPEN pn = CreatePen(PS_SOLID, 1, RGB(209, 213, 219));
+            HGDIOBJ op = SelectObject(d->hDC, pn);
+            HBRUSH ob = (HBRUSH)SelectObject(d->hDC, GetStockObject(NULL_BRUSH));
+            Rectangle(d->hDC, d->rcItem.left, d->rcItem.top, d->rcItem.right, d->rcItem.bottom);
+            SelectObject(d->hDC, op); SelectObject(d->hDC, ob); DeleteObject(pn);
+        }
+        char txt[64] = { 0 };
+        GetWindowTextA(d->hwndItem, txt, 64);
+        SetBkMode(d->hDC, TRANSPARENT);
+        SetTextColor(d->hDC, primary ? RGB(255, 255, 255) : RGB(55, 65, 81));
+        HGDIOBJ of = SelectObject(d->hDC, g_wiz_f);
+        DrawTextA(d->hDC, txt, -1, &d->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(d->hDC, of);
+        if (GetFocus() == d->hwndItem) {
+            RECT fr = d->rcItem; InflateRect(&fr, -4, -4);
+            DrawFocusRect(d->hDC, &fr);
+        }
+        return TRUE;
+    }
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        InvalidateRect(h, NULL, TRUE);
+        return 0;
+    case WM_COMMAND: {
+        if (HIWORD(wp) != BN_CLICKED) break;
+        int id = LOWORD(wp);
+        if (id == WIZ_ID_SCAN) {
+            SetWindowTextA(g_wiz_status, "正在扫描局域网…请在弹出的列表中选择服务器。");
+            scan_lan_servers(true);
+        } else if (id == WIZ_ID_CONN) {
+            char nick[128] = { 0 }, addr[256] = { 0 };
+            GetWindowTextA(g_wiz_nick, nick, 128);
+            GetWindowTextA(g_wiz_addr, addr, 256);
+            if (!nick[0]) { SetWindowTextA(g_wiz_status, "请先输入昵称。"); SetFocus(g_wiz_nick); break; }
+            if (!addr[0]) strcpy(addr, "127.0.0.1:8888");
+            SetWindowTextA(g_nick_edit, nick);
+            SetWindowTextA(g_ip_edit, addr);
+            SetWindowTextA(g_wiz_status, "正在连接…若失败请检查服务器启动、地址端口与防火墙。");
+            do_connect();
+        } else if (id == WIZ_ID_SKIP) {
+            DestroyWindow(h);
+        }
+        return 0;
+    }
+    case WM_TIMER: {
+        if (wp != 1) break;
+        // 扫描结果窗选中服务器后会写入主窗口 g_ip_edit，同步回向导输入框
+        if (g_ip_edit && IsWindow(g_ip_edit) && g_wiz_addr) {
+            char a[256] = { 0 }, c[256] = { 0 };
+            GetWindowTextA(g_ip_edit, a, 256);
+            GetWindowTextA(g_wiz_addr, c, 256);
+            if (strcmp(a, c) != 0) SetWindowTextA(g_wiz_addr, a);
+        }
+        if (connected) DestroyWindow(h);
+        return 0;
+    }
+    case WM_CLOSE:
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(h, 1);
+        if (g_wiz_f) { DeleteObject(g_wiz_f); g_wiz_f = NULL; }
+        if (g_wiz_ft) { DeleteObject(g_wiz_ft); g_wiz_ft = NULL; }
+        g_wiz_hwnd = NULL; g_wiz_nick = g_wiz_addr = g_wiz_status = NULL;
+        return 0;
+    }
+    return DefWindowProcA(h, msg, wp, lp);
+}
+
+void show_connect_wizard(HWND owner) {
+    if (g_wiz_hwnd && IsWindow(g_wiz_hwnd)) {
+        SetForegroundWindow(g_wiz_hwnd);
+        return;
+    }
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSA wc = {};
+        wc.lpfnWndProc = WizProc;
+        wc.hInstance = GetModuleHandleA(NULL);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        wc.lpszClassName = "LanChatWizV906";
+        RegisterClassA(&wc);
+        registered = true;
+    }
+    int W = SC(440), H = SC(300);
+    int x = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
+    int y = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
+    HWND own = owner ? owner : g_hwnd;
+    g_wiz_hwnd = CreateWindowExA(WS_EX_TOOLWINDOW, "LanChatWizV906", "连接向导",
+                                 WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
+                                 x, y, W, H, own, NULL, GetModuleHandleA(NULL), NULL);
+    if (g_wiz_hwnd) {
+        ShowWindow(g_wiz_hwnd, SW_SHOW);
+        UpdateWindow(g_wiz_hwnd);
+        SetForegroundWindow(g_wiz_hwnd);
+    }
+}
+
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR lpCmdLine, int nS) {
+    // 增量更新引擎命令行自测：client_vX.exe --lcu-test <manifestUrl> <root> client [--apply] [--out f]
+    {
+        int lcuArgc = 0;
+        LPWSTR* lcuArgv = CommandLineToArgvW(GetCommandLineW(), &lcuArgc);
+        if (lcuArgv) {
+            int lcuRc = lcu::maybe_cli_test(lcuArgc, lcuArgv);
+            LocalFree(lcuArgv);
+            if (lcuRc >= 0) return lcuRc;
+        }
+    }
     load_winhttp_cli(); load_clipboard_api(); EnableDPIAware();
+    // v9.0.6 Win7 兼容：TLS1.2 不可用时在更新前给出明确引导（局域网功能不受影响）。
+    if (lc_win7_tls12_missing()) {
+        MessageBoxA(NULL, lc_tls_guidance_text(), "LAN CHAT 兼容性提示",
+                    MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     { HDC dc0 = GetDC(NULL); int dpi0 = GetDeviceCaps(dc0, LOGPIXELSY); ReleaseDC(NULL, dc0); if (dpi0 < 96) dpi0 = 96; g_scale100 = dpi0 * 100 / 96; g_titlebar_h = SC(40); }
     SetConsoleOutputCP(936); SetConsoleCP(936);
@@ -11943,7 +13070,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR lpCmdLine, int nS) {
     config_path = dir + "client_config.ini";
     load_config();
     SetUnhandledExceptionFilter(lc_crash_filter);
+    set_terminate(lc_terminate_handler);
     lc_log("start", "客户端启动 v" MY_VERSION);
+    // v9.0.6 Steam 式启动前置增量更新：先更新，再播入场动画；无确认、带进度、失败放行；
+    // 返回 RESTART 时助手已接管重启
+    {
+        lcu::LcuResult lr = lcu::run_startup_update(hi, "client", MY_VERSION, g_auto_update,
+                                                   GITEE_OWNER, GITEE_REPO);
+        if (lr == lcu::LCU_RESTART) ExitProcess(0);
+    }
     ShowStartupSplash(hi);
     WNDCLASSA wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = "ClientV883";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1)); wc.hbrBackground = NULL; RegisterClassA(&wc);
@@ -11955,6 +13090,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR lpCmdLine, int nS) {
     if (!g_hwnd) { notice(NULL, "错误", "创建窗口失败！", NOTICE_ERROR); return 1; }
     MARGINS margins = { 1, 1, 1, 1 }; DwmExtendFrameIntoClientArea(g_hwnd, &margins);
     ShowWindow(g_hwnd, SW_SHOWNORMAL); UpdateWindow(g_hwnd); ensure_window_on_screen(g_hwnd); force_main_foreground(g_hwnd);
+    // v9.0.6 全局呼出热键（被其他程序占用时静默跳过，不影响启动）
+    if (!RegisterHotKey(g_hwnd, 0x4C01, MOD_CONTROL | MOD_ALT, 'L'))
+        lc_log("hotkey", "Ctrl+Alt+L 注册失败（可能已被其他程序占用）");
     { RECT rc; GetClientRect(g_hwnd, &rc); win_w = rc.right; win_h = rc.bottom; layout_and_refresh(win_w, win_h); }
     SetTimer(g_hwnd, 1, 80, NULL);
     start_wake_listener();
@@ -12001,8 +13139,30 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR lpCmdLine, int nS) {
             PostMessageA(g_hwnd, WM_COMMAND, 2001, 0); // 自动点击连接按钮
         }
     }
+    // v9.0.6 首次启动（无昵称记录）且非 --relink 恢复时，弹出连接向导；可跳过，设置窗可重开。
+    if (g_last_nick.empty() && cmd.find("--relink") == string::npos) {
+        show_connect_wizard(g_hwnd);
+    }
     MSG m;
-    while (running && GetMessage(&m, NULL, 0, 0)) { TranslateMessage(&m); DispatchMessage(&m); }
+    while (running && GetMessage(&m, NULL, 0, 0)) {
+        // v9.0.6 主窗全局 Ctrl+F 打开消息搜索（焦点在输入框也生效）
+        if (m.message == WM_KEYDOWN && m.wParam == 'F' &&
+            (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+            show_search_dialog();
+            continue;
+        }
+        // 全局字号缩放：Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0，派发前拦截，焦点在输入框也生效
+        if (m.message == WM_MOUSEWHEEL && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            apply_font_change(GET_WHEEL_DELTA_WPARAM(m.wParam) > 0 ? 2 : -2);
+            continue;
+        }
+        if (m.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            if (m.wParam == VK_OEM_PLUS || m.wParam == '=' || m.wParam == VK_ADD) { apply_font_change(2); continue; }
+            if (m.wParam == VK_OEM_MINUS || m.wParam == VK_SUBTRACT) { apply_font_change(-2); continue; }
+            if (m.wParam == '0') { apply_font_size(20); continue; }
+        }
+        TranslateMessage(&m); DispatchMessage(&m);
+    }
     ExitProcess(0);
     return 0;
 }
