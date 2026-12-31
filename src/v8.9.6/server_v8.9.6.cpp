@@ -1571,7 +1571,7 @@ void add_group_message(const string& sender, const string& content, bool is_self
 // Reuses the dynamic WinHTTP pointers loaded by load_winhttp_srv().
 // Config file: server_config.ini next to the exe.
 //   supabase_url_1 = https://novel-site-lo5.pages.dev/api/supabase/chat
-//   supabase_url_2 = https://mxlogajxixgmgqddyirm.supabase.co
+//   supabase_url_2 = https://your-project.supabase.co
 //   supabase_apikey = sb_publishable_...
 //   supabase_client_token = <x-client token>
 // Remember: the client machine cannot reach *.supabase.co, so url_1 (proxy) matters.
